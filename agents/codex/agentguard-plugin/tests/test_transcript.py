@@ -35,8 +35,11 @@ def message(text: str, *, role: str = "assistant", phase: str | None = None) -> 
     return line("response_item", payload)
 
 
-def usage(turn_id: str, counts: dict) -> dict:
-    return line("token_usage_record", {"turn_id": turn_id, "response_id": "resp_1", "usage": counts})
+def usage(turn_id: str, counts: dict, response_id: str | None = None) -> dict:
+    payload = {"turn_id": turn_id, "usage": counts}
+    if response_id:
+        payload["response_id"] = response_id
+    return line("token_usage_record", payload)
 
 
 def turn(turn_id: str = "t1") -> list[dict]:
@@ -50,13 +53,19 @@ def turn(turn_id: str = "t1") -> list[dict]:
             "response_item",
             {"type": "custom_tool_call", "call_id": "call_1", "name": "exec", "input": "echo 1"},
         ),
-        usage(turn_id, USAGE_1),
+        usage(turn_id, USAGE_1, "resp_1"),
         line("response_item", {"type": "custom_tool_call_output", "call_id": "call_1", "output": "1"}),
         line("response_item", {"type": "reasoning", "summary": [], "encrypted_content": "xxxx"}),
         message("The command printed 1.", phase="final_answer"),
-        usage(turn_id, USAGE_2),
+        usage(turn_id, USAGE_2, "resp_2"),
         line("event_msg", {"type": "task_complete", "turn_id": turn_id}),
     ]
+
+
+#: Where a live ``PostModelRequest`` hook sees the file: Codex writes the
+#: ``token_usage_record`` of a request after the hook has returned (#335).
+BEFORE_FIRST_USAGE = 5
+BEFORE_SECOND_USAGE = 9
 
 
 class FindResponseTests(unittest.TestCase):
@@ -125,6 +134,68 @@ class FindResponseTests(unittest.TestCase):
         self.assertEqual((found.text, found.tool_calls), ("", []))
 
 
+class LiveFileTests(unittest.TestCase):
+    """The file as a hook sees it: the closing line of the request is missing."""
+
+    def test_first_request_of_a_turn(self) -> None:
+        found = find_response(turn()[:BEFORE_FIRST_USAGE], "t1", USAGE_1, "resp_1")
+
+        self.assertEqual(found.text, "I'll run the command now.")
+        self.assertEqual(found.tool_calls, [{"id": "call_1", "name": "exec"}])
+        self.assertEqual(found.phase, "commentary")
+        self.assertEqual((found.effort, found.summary), ("medium", "auto"))
+
+    def test_later_request_starts_after_the_last_usage_record(self) -> None:
+        found = find_response(turn()[:BEFORE_SECOND_USAGE], "t1", USAGE_2, "resp_2")
+
+        # Not the first response, and not the tool output that follows its record.
+        self.assertEqual(found.text, "The command printed 1.")
+        self.assertEqual(found.tool_calls, [])
+        self.assertEqual(found.phase, "final_answer")
+
+    def test_tool_output_alone_is_not_a_response(self) -> None:
+        # Up to the tool output of the first request: nothing of the second yet.
+        self.assertIsNone(find_response(turn()[:7], "t1", USAGE_2, "resp_2"))
+
+    def test_response_with_reasoning_only_is_found_with_no_text(self) -> None:
+        found = find_response(turn()[:8], "t1", USAGE_2, "resp_2")
+
+        self.assertEqual((found.text, found.tool_calls, found.phase), ("", [], None))
+
+    def test_open_items_of_another_turn_are_not_taken(self) -> None:
+        self.assertIsNone(find_response(turn("t1")[:BEFORE_FIRST_USAGE], "t2", USAGE_1))
+
+    def test_closed_request_wins_over_open_items(self) -> None:
+        records = [*turn()[:BEFORE_SECOND_USAGE]]
+
+        self.assertEqual(find_response(records, "t1", USAGE_1).text, "I'll run the command now.")
+
+    def test_response_id_decides_when_both_sides_have_one(self) -> None:
+        # Same counts twice: the id picks the first, the counts alone the last.
+        records = [
+            message("first"),
+            usage("t1", USAGE_1, "resp_a"),
+            message("second"),
+            usage("t1", USAGE_1, "resp_b"),
+        ]
+
+        self.assertEqual(find_response(records, "t1", USAGE_1, "resp_a").text, "first")
+        self.assertEqual(find_response(records, "t1", USAGE_1).text, "second")
+        # An id that is not in the file: the counts do not override it.
+        self.assertIsNone(find_response(records, "t1", USAGE_1, "resp_c"))
+
+    def test_request_without_output_items_has_no_response(self) -> None:
+        # A compaction: its usage record follows the tool output of the request before.
+        records = [*turn()[:7], usage("t1", USAGE_2, "resp_c")]
+
+        self.assertIsNone(find_response(records, "t1", USAGE_2, "resp_c"))
+
+    def test_record_without_an_id_is_matched_on_counts(self) -> None:
+        records = [message("only"), usage("t1", USAGE_1)]
+
+        self.assertEqual(find_response(records, "t1", USAGE_1, "resp_a").text, "only")
+
+
 class ReadResponseTests(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -143,16 +214,25 @@ class ReadResponseTests(unittest.TestCase):
         found = read_response(self.path, "t1", USAGE_2, wait_seconds=0)
         self.assertEqual(found.text, "The command printed 1.")
 
-    def test_waits_for_lines_that_are_not_written_yet(self) -> None:
+    def test_does_not_wait_when_the_items_are_in_the_file(self) -> None:
+        def sleep(_: float) -> None:
+            self.fail("must not wait")
+
+        self.write(turn()[:BEFORE_SECOND_USAGE])
+
+        found = read_response(self.path, "t1", USAGE_2, "resp_2", wait_seconds=5, sleep=sleep)
+        self.assertEqual(found.text, "The command printed 1.")
+
+    def test_waits_when_nothing_of_the_request_is_written_yet(self) -> None:
         records = turn()
-        self.write(records[:9])  # the final answer and its usage record are missing
+        self.write(records[:7])  # ends with the tool output of the first request
         sleeps = []
 
         def sleep(seconds: float) -> None:
             sleeps.append(seconds)
-            self.write(records)
+            self.write(records[:BEFORE_SECOND_USAGE])
 
-        found = read_response(self.path, "t1", USAGE_2, wait_seconds=5, sleep=sleep)
+        found = read_response(self.path, "t1", USAGE_2, "resp_2", wait_seconds=5, sleep=sleep)
         self.assertEqual(found.text, "The command printed 1.")
         self.assertEqual(len(sleeps), 1)
 

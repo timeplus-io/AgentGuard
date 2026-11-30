@@ -9,10 +9,15 @@ line that closes the request::
     response_item  custom_tool_call (call_id, name)
     token_usage_record (turn_id, usage)
 
-The hook and the file share no request id that is known to match, so a request
-is found by its turn and its token counts. The file may not hold the lines of
-the request yet when the hook fires, so :func:`read_response` polls for a short
-time. The rollout format is not a stable interface: anything unexpected yields
+Codex writes the ``token_usage_record`` line after the hook has returned
+(seen with Codex 0.172.0, issue #335). So when the hook runs, the file holds
+the items of the response and not the line that closes them: the response is
+then the items after the last ``token_usage_record`` (or the start of the
+turn). A file that already has the closing line (a finished session, or a
+Codex that writes it earlier) is matched on that line: by ``response_id`` when
+both sides have one, by turn and token counts otherwise.
+
+The rollout format is not a stable interface: anything unexpected yields
 ``None`` and the event is exported without the response.
 """
 
@@ -40,9 +45,10 @@ USAGE_FIELDS = (
 #: ``turn_context`` line is out of reach and the request settings are left out.
 TAIL_BYTES = 8 * 1024 * 1024
 
-#: How long to wait for the lines of a request to reach the file. Codex waits
+#: How long to wait when the file has nothing of the request yet. Codex waits
 #: for the hook, so this is also the most the plugin can delay a model request.
-WAIT_SECONDS = 0.5
+#: In the usual case the items are there and the plugin does not wait at all.
+WAIT_SECONDS = 0.25
 POLL_SECONDS = 0.05
 
 DEFAULT_CONTENT_CHARS = 4000
@@ -77,6 +83,9 @@ class ModelResponse:
     phase: str | None = None
     effort: str | None = None
     summary: str | None = None
+    #: Output items seen, with the ones that add no text or tool call
+    #: (reasoning, a call without a call id). Not exported.
+    items: int = 0
 
     def response_data(self, config: ContentConfig) -> dict[str, Any]:
         """The ``response`` object of a hook-event row."""
@@ -140,10 +149,16 @@ def _read_tail(path: str) -> list[dict[str, Any]]:
 
 
 def _add_item(response: ModelResponse, item: dict[str, Any]) -> None:
+    """Add one ``response_item`` to *response* when the model produced it.
+
+    The file has other response items too: the prompt, and the output of a
+    tool call (``*_call_output``), which is input to the next request.
+    """
     kind = item.get("type")
     if kind == "message":
         if item.get("role") != "assistant":
             return
+        response.items += 1
         content = item.get("content")
         parts = [
             block["text"]
@@ -158,56 +173,102 @@ def _add_item(response: ModelResponse, item: dict[str, Any]) -> None:
         if isinstance(item.get("phase"), str):
             response.phase = item["phase"]
         return
-    # function_call, custom_tool_call, local_shell_call, ...: the call id is
-    # what the tool hooks carry as tool_use_id. Inputs are in the tool events.
-    call_id = item.get("call_id")
-    if isinstance(kind, str) and kind.endswith("_call") and isinstance(call_id, str) and call_id:
-        name = item.get("name")
-        response.tool_calls.append({"id": call_id, "name": name if isinstance(name, str) else kind})
+    if kind == "reasoning":
+        response.items += 1
+        return
+    # function_call, custom_tool_call, local_shell_call, ...: the id is the
+    # model's call id. It is not the tool_use_id of the tool hooks: Codex's
+    # `exec` call runs a script, and each command the script runs has an id of
+    # its own. Inputs are in the tool events.
+    if isinstance(kind, str) and kind.endswith("_call"):
+        response.items += 1
+        call_id = item.get("call_id")
+        if isinstance(call_id, str) and call_id:
+            name = item.get("name")
+            response.tool_calls.append(
+                {"id": call_id, "name": name if isinstance(name, str) else kind}
+            )
+
+
+def _is_request(
+    payload: dict[str, Any], turn_id: Any, token_usage: dict[str, Any], response_id: Any
+) -> bool:
+    """True when this ``token_usage_record`` closes the request of the hook."""
+    record_response = payload.get("response_id")
+    if (
+        isinstance(response_id, str)
+        and response_id
+        and isinstance(record_response, str)
+        and record_response
+    ):
+        return record_response == response_id
+    record_turn = payload.get("turn_id")
+    same_turn = turn_id is None or record_turn is None or record_turn == turn_id
+    return same_turn and _same_usage(token_usage, payload.get("usage"))
 
 
 def find_response(
-    records: list[dict[str, Any]], turn_id: Any, token_usage: dict[str, Any]
+    records: list[dict[str, Any]],
+    turn_id: Any,
+    token_usage: dict[str, Any],
+    response_id: Any = None,
 ) -> ModelResponse | None:
-    """Find the request with these token counts in *records*; the last one wins."""
+    """Find the response of one model request in *records*.
+
+    A request closed by its ``token_usage_record`` wins; the last one when
+    several match. Without one, the response is the output items after the last
+    ``token_usage_record``, when they belong to the turn of the hook.
+    """
     found: ModelResponse | None = None
     settings: dict[Any, tuple[Any, Any]] = {}
     current = ModelResponse()
+    current_turn: Any = None
+
+    def with_settings(response: ModelResponse, turn: Any) -> ModelResponse:
+        effort, summary = settings.get(turn, (None, None))
+        response.effort = effort if isinstance(effort, str) else None
+        response.summary = summary if isinstance(summary, str) else None
+        return response
+
     for record in records:
         payload = record.get("payload")
         if not isinstance(payload, dict):
             continue
         kind = record.get("type")
         if kind == "turn_context":
-            settings[payload.get("turn_id")] = (payload.get("effort"), payload.get("summary"))
+            current_turn = payload.get("turn_id")
+            settings[current_turn] = (payload.get("effort"), payload.get("summary"))
         elif kind == "event_msg" and payload.get("type") == "task_started":
             current = ModelResponse()  # nothing before a turn belongs to its first request
+            current_turn = payload.get("turn_id")
         elif kind == "response_item":
             _add_item(current, payload)
         elif kind == "token_usage_record":
-            record_turn = payload.get("turn_id")
-            same_turn = turn_id is None or record_turn is None or record_turn == turn_id
-            if same_turn and _same_usage(token_usage, payload.get("usage")):
-                effort, summary = settings.get(record_turn, (None, None))
-                current.effort = effort if isinstance(effort, str) else None
-                current.summary = summary if isinstance(summary, str) else None
-                found = current
+            if _is_request(payload, turn_id, token_usage, response_id):
+                found = with_settings(current, payload.get("turn_id"))
             current = ModelResponse()
-    return found
+    if found is not None:
+        # A request that wrote no output item (a compaction) has no response.
+        return found if found.items else None
+    same_turn = turn_id is None or current_turn is None or current_turn == turn_id
+    if current.items and same_turn:
+        return with_settings(current, current_turn if turn_id is None else turn_id)
+    return None
 
 
 def read_response(
     transcript_path: Any,
     turn_id: Any,
     token_usage: Any,
+    response_id: Any = None,
     *,
     wait_seconds: float | None = None,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
 ) -> ModelResponse | None:
     """The response of the model request that reported *token_usage*, or ``None``.
 
-    Without token counts (a failed or cancelled attempt) there is nothing to
-    match on and the file is not read.
+    Without token counts (a failed or cancelled attempt) nothing says which
+    response the hook is about, and the file is not read.
     """
     if not isinstance(transcript_path, str) or not transcript_path:
         return None
@@ -218,9 +279,9 @@ def read_response(
     deadline = time.monotonic() + (WAIT_SECONDS if wait_seconds is None else wait_seconds)
     while True:
         try:
-            found = find_response(_read_tail(transcript_path), turn_id, token_usage)
+            found = find_response(_read_tail(transcript_path), turn_id, token_usage, response_id)
         except OSError:
             return None  # no file: waiting will not help
         if found is not None or time.monotonic() >= deadline:
             return found
-        sleep(POLL_SECONDS)
+        (sleep or time.sleep)(POLL_SECONDS)
