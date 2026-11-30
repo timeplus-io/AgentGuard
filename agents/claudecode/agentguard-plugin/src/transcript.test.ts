@@ -334,10 +334,14 @@ describe("readTranscriptUsage", () => {
 function block(id: string, opts: {
   ts: string; model?: string; input?: number; output?: number; cacheRead?: number;
   requestRef?: string; stopReason?: string | null; sidechain?: boolean;
+  content?: unknown[]; uuid?: string; thinkingTokens?: number; thinkingDurationMs?: number;
+  usageExtra?: Record<string, unknown>; requestedModel?: string;
 }) {
   return JSON.stringify({
     type: "assistant",
-    uuid: `${id}-${opts.ts}`,
+    uuid: opts.uuid ?? `${id}-${opts.ts}`,
+    thinkingDurationMs: opts.thinkingDurationMs,
+    requestedModel: opts.requestedModel,
     timestamp: opts.ts,
     requestId: `req_${id}`,
     requestRef: opts.requestRef,
@@ -345,12 +349,17 @@ function block(id: string, opts: {
     message: {
       id, role: "assistant", model: opts.model ?? "claude-fable-5-2",
       stop_reason: opts.stopReason ?? null,
+      content: opts.content,
       usage: { input_tokens: opts.input ?? 0, output_tokens: opts.output ?? 0,
-        cache_read_input_tokens: opts.cacheRead ?? 0, cache_creation_input_tokens: 0 },
+        cache_read_input_tokens: opts.cacheRead ?? 0, cache_creation_input_tokens: 0,
+        ...(opts.thinkingTokens !== undefined
+          ? { output_tokens_details: { thinking_tokens: opts.thinkingTokens } } : {}),
+        ...(opts.usageExtra ?? {}) },
     },
   });
 }
-const apiRequest = (id: string, ts: string) => JSON.stringify({ type: "api-request", id, timestamp: ts });
+const apiRequest = (id: string, ts: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ type: "api-request", id, timestamp: ts, ...extra });
 const stopMarker = (subtype = "stop_hook_summary") => JSON.stringify({ type: "system", subtype });
 const userPrompt = (text: string, promptId?: string) =>
   JSON.stringify({ type: "user", promptId, message: { role: "user", content: text } });
@@ -456,6 +465,104 @@ describe("readTranscriptCalls", () => {
     const usage = readTranscriptUsage(tmpPath);
     expect(usage.llm_calls).toBe(2);
     expect(usage.context_tokens).toBe(100);
+  });
+});
+
+describe("readTranscriptCalls: the response and request of each call (#330)", () => {
+  let tmpPath: string;
+
+  beforeEach(() => {
+    tmpPath = makeTmpPath();
+  });
+
+  afterEach(() => {
+    try { unlinkSync(tmpPath); } catch { /* ignore */ }
+  });
+
+  it("joins the text blocks and lists the tool calls of a response", () => {
+    writeFileSync(tmpPath, [
+      block("msg_1", { ts: "2026-01-01T00:00:01.000Z", content: [{ type: "thinking", thinking: "", signature: "x" }] }),
+      block("msg_1", { ts: "2026-01-01T00:00:02.000Z", content: [{ type: "text", text: "I will read the file." }] }),
+      block("msg_1", { ts: "2026-01-01T00:00:03.000Z", content: [{ type: "tool_use", id: "toolu_1", name: "Read", input: { file_path: "/secret" } }] }),
+      block("msg_1", { ts: "2026-01-01T00:00:04.000Z", stopReason: "tool_use", content: [{ type: "tool_use", id: "toolu_2", name: "Bash", input: {} }] }),
+      block("msg_2", { ts: "2026-01-01T00:00:09.000Z", stopReason: "end_turn", content: [{ type: "text", text: "Done." }, { type: "text", text: "Second part." }] }),
+    ].join("\n"));
+    const calls = readTranscriptCalls(tmpPath);
+    expect(calls[0].text).toBe("I will read the file.");
+    expect(calls[0].tool_calls).toEqual([{ id: "toolu_1", name: "Read" }, { id: "toolu_2", name: "Bash" }]);
+    expect(calls[1].text).toBe("Done.\nSecond part.");
+    expect(calls[1].tool_calls).toEqual([]);
+  });
+
+  it("does not read a transcript entry twice", () => {
+    const line = block("msg_1", { ts: "2026-01-01T00:00:02.000Z", uuid: "u1", thinkingDurationMs: 300,
+      content: [{ type: "text", text: "Hello" }, { type: "tool_use", id: "toolu_1", name: "Read" }] });
+    writeFileSync(tmpPath, [line, line].join("\n"));
+    const [call] = readTranscriptCalls(tmpPath);
+    expect(call.text).toBe("Hello");
+    expect(call.tool_calls).toEqual([{ id: "toolu_1", name: "Read" }]);
+    expect(call.thinking_duration_ms).toBe(300);
+  });
+
+  it("reports the size of thinking, which the transcript stores without its text", () => {
+    writeFileSync(tmpPath, [
+      block("msg_1", { ts: "2026-01-01T00:00:01.000Z", thinkingTokens: 120, thinkingDurationMs: 800 }),
+      block("msg_1", { ts: "2026-01-01T00:00:02.000Z", thinkingTokens: 120, thinkingDurationMs: 400 }),
+      block("msg_2", { ts: "2026-01-01T00:00:09.000Z" }),
+    ].join("\n"));
+    const calls = readTranscriptCalls(tmpPath);
+    expect(calls[0]).toMatchObject({ thinking_tokens: 120, thinking_duration_ms: 1200 });
+    expect(calls[1]).toMatchObject({ thinking_tokens: null, thinking_duration_ms: null });
+  });
+
+  it("takes the settings of the request from the api-request entry", () => {
+    writeFileSync(tmpPath, [
+      apiRequest("r1", "2026-01-01T00:00:00.500Z", {
+        querySource: "repl_main_thread",
+        params: { model: "claude-fable-5-2", max_tokens: 128000, thinking: { type: "adaptive" }, output_config: { effort: "medium" } },
+      }),
+      block("msg_1", { ts: "2026-01-01T00:00:01.000Z", requestRef: "r1" }),
+      apiRequest("r2", "2026-01-01T00:00:05.000Z"),
+      block("msg_2", { ts: "2026-01-01T00:00:06.000Z", requestRef: "r2" }),
+      block("msg_3", { ts: "2026-01-01T00:00:09.000Z" }),
+    ].join("\n"));
+    const calls = readTranscriptCalls(tmpPath);
+    expect(calls[0].request).toEqual({ query_source: "repl_main_thread", max_tokens: 128000, effort: "medium", thinking: "adaptive" });
+    expect(calls[1].request).toEqual({});
+    expect(calls[2].request).toBeNull();
+  });
+});
+
+describe("readTranscriptCalls: usage detail (#330)", () => {
+  let tmpPath: string;
+
+  beforeEach(() => {
+    tmpPath = makeTmpPath();
+  });
+
+  afterEach(() => {
+    try { unlinkSync(tmpPath); } catch { /* ignore */ }
+  });
+
+  it("keeps the cache split, tier, speed and server tool use of the usage, and the requested model", () => {
+    writeFileSync(tmpPath, [
+      block("msg_1", { ts: "2026-01-01T00:00:01.000Z", requestedModel: "claude-fable-5-2", usageExtra: {
+        service_tier: "standard", speed: "standard", inference_geo: "global",
+        cache_creation: { ephemeral_1h_input_tokens: 900, ephemeral_5m_input_tokens: 100 },
+        server_tool_use: { web_search_requests: 2, web_fetch_requests: 0 },
+        iterations: [], fallback_credit: null,
+      } }),
+      block("msg_2", { ts: "2026-01-01T00:00:09.000Z" }),
+    ].join("\n"));
+    const calls = readTranscriptCalls(tmpPath);
+    expect(calls[0].usage_detail).toEqual({
+      service_tier: "standard", speed: "standard", inference_geo: "global",
+      cache_creation: { ephemeral_1h_input_tokens: 900, ephemeral_5m_input_tokens: 100 },
+      server_tool_use: { web_search_requests: 2, web_fetch_requests: 0 },
+    });
+    expect(calls[0].requested_model).toBe("claude-fable-5-2");
+    expect(calls[1].usage_detail).toEqual({});
+    expect(calls[1].requested_model).toBe("");
   });
 });
 

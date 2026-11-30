@@ -198,6 +198,13 @@ export function normalizeContextEvent(
  * `event_time` is the time of the response, not of the hook. `usage` keeps the
  * Anthropic meaning: `input_tokens` does not include cached tokens.
  * `duration_ms` is left out when the transcript does not record the request.
+ *
+ * `response` is what the model answered: its text, cut to
+ * `config.llmContentChars` (`text_chars` is the full length) and left out when
+ * `config.llmContent` is off, and the tool calls it asked for, by id and name.
+ * `request` holds the settings of the request when the transcript records them.
+ * `usage` also gets the non-token fields of the response's usage (cache writes
+ * by lifetime, service tier, speed, server tool use).
  */
 export function normalizeLlmCallEvents(
   input: ClaudeCodeInput,
@@ -208,6 +215,10 @@ export function normalizeLlmCallEvents(
   const sessionId = typeof input.session_id === "string" ? input.session_id : "";
   return calls.map((call) => {
     const eventTime = Date.parse(call.timestamp);
+    const request = {
+      ...(call.request ?? {}),
+      ...(call.requested_model ? { requested_model: call.requested_model } : {}),
+    };
     return {
       hook_name:       "llm_call",
       event_time:      Number.isFinite(eventTime) ? eventTime : Date.now(),
@@ -236,10 +247,19 @@ export function normalizeLlmCallEvents(
           cache_read_input_tokens:     call.cache_read_input_tokens,
           cache_creation_input_tokens: call.cache_creation_input_tokens,
           total_tokens:                call.input_tokens + call.output_tokens,
+          ...call.usage_detail,
         },
         ...(call.duration_ms !== null ? { duration_ms: call.duration_ms, started_at: call.started_at } : {}),
         is_sidechain: call.is_sidechain || subagent !== undefined,
         ...(subagent ? { subagent_id: subagent.agent_id, subagent_type: subagent.agent_type } : {}),
+        response: {
+          ...(config.llmContent ? { text: call.text.slice(0, config.llmContentChars) } : {}),
+          text_chars: call.text.length,
+          tool_calls: call.tool_calls,
+          ...(call.thinking_tokens !== null ? { thinking_tokens: call.thinking_tokens } : {}),
+          ...(call.thinking_duration_ms !== null ? { thinking_duration_ms: call.thinking_duration_ms } : {}),
+        },
+        ...(Object.keys(request).length > 0 ? { request } : {}),
       }),
       agent_type:      "claudecode",
     };

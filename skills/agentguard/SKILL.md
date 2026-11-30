@@ -69,6 +69,8 @@ Add / update below content in `~/.claude/settings.json`. The parameters surround
 
 Note that user may already configured "env" and "hooks" keys. Do not replace the existing value but merge and update with the new keys / values.
 
+Optional: from plugin 0.9.0 each model request is reported with the text the model answered, cut to 4000 characters. If the user must not store model text, add `"AGENTGUARD_LLM_CONTENT": "false"` to `env`; `"AGENTGUARD_LLM_CONTENT_CHARS"` changes the limit.
+
 ```
 {
     "env": {

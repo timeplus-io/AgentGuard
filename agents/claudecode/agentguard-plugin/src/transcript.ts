@@ -18,6 +18,16 @@ type TokenCounts = {
   cache_read_input_tokens: number;
 };
 
+/** The settings a request was sent with. Only the ones the transcript records are set. */
+export type LlmRequestSettings = {
+  /** What made the request, e.g. `repl_main_thread`. */
+  query_source?: string;
+  max_tokens?: number;
+  effort?: string;
+  /** Thinking mode, e.g. `adaptive`. */
+  thinking?: string;
+};
+
 /** One model request (one API response), rebuilt from the transcript. */
 export type LlmCall = TokenCounts & {
   message_id: string;
@@ -33,6 +43,25 @@ export type LlmCall = TokenCounts & {
   /** Request-to-response time; null when the transcript does not record the request. */
   duration_ms: number | null;
   is_sidechain: boolean;
+  /** The text blocks of the response, joined by a newline. Not cut. */
+  text: string;
+  /** The tool calls the response asked for; `id` is the `tool_use_id` of the tool hooks. */
+  tool_calls: { id: string; name: string }[];
+  /** Thinking tokens of the response; null when the usage does not report them. */
+  thinking_tokens: number | null;
+  /** Time spent thinking; null when the transcript does not record it. */
+  thinking_duration_ms: number | null;
+  /** null when the transcript has no `api-request` entry for the request. */
+  request: LlmRequestSettings | null;
+  /**
+   * What the usage of the response says besides the token counts, with the
+   * names of the Anthropic API: `service_tier`, `speed`, `inference_geo`,
+   * `cache_creation` (cache writes by lifetime) and `server_tool_use`.
+   * Only what the transcript has.
+   */
+  usage_detail: Record<string, unknown>;
+  /** The model Claude Code asked for; the response can come from another. "" when not recorded. */
+  requested_model: string;
 };
 
 export type ModelUsage = TokenCounts & {
@@ -137,6 +166,37 @@ function toStr(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
+function toObj(v: unknown): Record<string, unknown> {
+  return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+}
+
+const USAGE_TEXT_FIELDS = ["service_tier", "speed", "inference_geo"] as const;
+const USAGE_COUNT_GROUPS = ["cache_creation", "server_tool_use"] as const;
+
+/** Copies the non-token fields of a response's usage into `detail`. */
+function readUsageDetail(usage: Record<string, unknown>, detail: Record<string, unknown>): void {
+  for (const f of USAGE_TEXT_FIELDS) {
+    if (toStr(usage[f])) detail[f] = toStr(usage[f]);
+  }
+  for (const g of USAGE_COUNT_GROUPS) {
+    const counts = Object.entries(toObj(usage[g])).filter(([, v]) => typeof v === "number");
+    if (counts.length > 0) detail[g] = Object.fromEntries(counts);
+  }
+}
+
+/** The settings of a request, from its `api-request` transcript entry. */
+function requestSettings(entry: Record<string, unknown>): LlmRequestSettings {
+  const params = toObj(entry["params"]);
+  const settings: LlmRequestSettings = {};
+  if (toStr(entry["querySource"])) settings.query_source = toStr(entry["querySource"]);
+  if (typeof params["max_tokens"] === "number") settings.max_tokens = params["max_tokens"];
+  const effort = toStr(toObj(params["output_config"])["effort"]);
+  if (effort) settings.effort = effort;
+  const thinking = toStr(toObj(params["thinking"])["type"]);
+  if (thinking) settings.thinking = thinking;
+  return settings;
+}
+
 /**
  * Reads a Claude Code transcript JSONL file and returns its model requests,
  * oldest first. With `sinceLastStop` (the default) only the requests after the
@@ -145,8 +205,12 @@ function toStr(v: unknown): string {
  *
  * Claude Code writes one assistant entry per content block, and they all repeat
  * the `message.id` and `usage` of the response, so entries are merged by
- * `message.id`. The request time comes from the `api-request` entry that the
- * assistant entry names in `requestRef`.
+ * `message.id`. The request time and settings come from the `api-request` entry
+ * that the assistant entry names in `requestRef`.
+ *
+ * The response of a call is its text blocks and the tool calls it asked for.
+ * Thinking is reported by size only: Claude Code stores a thinking block
+ * without its text.
  *
  * Returns an empty array if the file cannot be read.
  */
@@ -156,6 +220,10 @@ export function readTranscriptCalls(
 ): LlmCall[] {
   const sinceLastStop = opts.sinceLastStop ?? true;
   const requestTimes = new Map<string, string>();
+  const requestSettingsById = new Map<string, LlmRequestSettings>();
+  // A transcript can hold the same entry twice (a resumed session copies
+  // entries): the content of an entry is read once.
+  const seenEntries = new Set<string>();
   const requestRefs = new Map<string, string>();
   let calls = new Map<string, LlmCall>();
   // User entries (prompts and tool results) carry the id of their turn;
@@ -172,7 +240,10 @@ export function readTranscriptCalls(
 
         if (type === "api-request") {
           const id = toStr(entry["id"]);
-          if (id) requestTimes.set(id, toStr(entry["timestamp"]));
+          if (id) {
+            requestTimes.set(id, toStr(entry["timestamp"]));
+            requestSettingsById.set(id, requestSettings(entry));
+          }
           continue;
         }
         if (type === "system" && TURN_END_SUBTYPES.has(toStr(entry["subtype"]))) {
@@ -209,6 +280,13 @@ export function readTranscriptCalls(
             output_tokens: 0,
             cache_creation_input_tokens: 0,
             cache_read_input_tokens: 0,
+            text: "",
+            tool_calls: [],
+            thinking_tokens: null,
+            thinking_duration_ms: null,
+            request: null,
+            usage_detail: {},
+            requested_model: "",
           };
           calls.set(key, call);
         }
@@ -221,6 +299,28 @@ export function readTranscriptCalls(
         if (ts > call.timestamp) call.timestamp = ts;
         const ref = toStr(entry["requestRef"]);
         if (ref) requestRefs.set(key, ref);
+
+        readUsageDetail(usage, call.usage_detail);
+        if (toStr(entry["requestedModel"])) call.requested_model = toStr(entry["requestedModel"]);
+        const thinkingTokens = toObj(usage["output_tokens_details"])["thinking_tokens"];
+        if (typeof thinkingTokens === "number") {
+          call.thinking_tokens = Math.max(call.thinking_tokens ?? 0, thinkingTokens);
+        }
+        const uuid = toStr(entry["uuid"]);
+        if (uuid && seenEntries.has(uuid)) continue;
+        if (uuid) seenEntries.add(uuid);
+        if (typeof entry["thinkingDurationMs"] === "number") {
+          call.thinking_duration_ms = (call.thinking_duration_ms ?? 0) + entry["thinkingDurationMs"];
+        }
+        for (const b of Array.isArray(msg["content"]) ? msg["content"] : []) {
+          const blk = toObj(b);
+          if (blk["type"] === "text" && toStr(blk["text"])) {
+            call.text = call.text ? `${call.text}\n${toStr(blk["text"])}` : toStr(blk["text"]);
+          } else if (blk["type"] === "tool_use" && toStr(blk["id"])
+            && !call.tool_calls.some((t) => t.id === blk["id"])) {
+            call.tool_calls.push({ id: toStr(blk["id"]), name: toStr(blk["name"]) });
+          }
+        }
       } catch {
         // skip malformed lines
       }
@@ -230,6 +330,7 @@ export function readTranscriptCalls(
   }
 
   for (const [key, call] of calls) {
+    call.request = requestSettingsById.get(requestRefs.get(key) ?? "") ?? null;
     const startedAt = requestTimes.get(requestRefs.get(key) ?? "") ?? "";
     const ms = Date.parse(call.timestamp) - Date.parse(startedAt);
     if (startedAt && Number.isFinite(ms) && ms >= 0) {

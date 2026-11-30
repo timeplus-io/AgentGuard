@@ -30,6 +30,10 @@ export type AgentGuardConfig = {
   agentguardUrl: string;
   holdFailPolicy: "deny" | "allow";
   holdsEnabled: boolean;
+  /** Send the response text of each model request on its `llm_call` row. */
+  llmContent: boolean;
+  /** The response text of an `llm_call` row is cut to this many characters. */
+  llmContentChars: number;
 };
 
 const DEFAULTS: AgentGuardConfig = {
@@ -46,7 +50,22 @@ const DEFAULTS: AgentGuardConfig = {
   agentguardUrl: "http://localhost:8080",
   holdFailPolicy: "deny",
   holdsEnabled: false,
+  llmContent: true,
+  llmContentChars: 4000,
 };
+
+/** On unless set to a value that says off. */
+function resolveSwitch(raw: string | undefined, fallback: boolean): boolean {
+  const v = raw?.trim().toLowerCase();
+  if (v === undefined || v === "") return fallback;
+  return !["false", "0", "off", "no"].includes(v);
+}
+
+/** A whole number of 0 or more; anything else gives the default. */
+function resolveCount(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || !/^\d+$/.test(raw.trim())) return fallback;
+  return parseInt(raw.trim(), 10);
+}
 
 export function resolveConfig(): AgentGuardConfig {
   return {
@@ -63,5 +82,7 @@ export function resolveConfig(): AgentGuardConfig {
     agentguardUrl: process.env.AGENTGUARD_URL ?? DEFAULTS.agentguardUrl,
     holdFailPolicy: (process.env.AGENTGUARD_HOLDS_FAIL_POLICY === "allow") ? "allow" : "deny",
     holdsEnabled: process.env.AGENTGUARD_HOLDS_ENABLED?.toLowerCase() === "true",
+    llmContent: resolveSwitch(process.env.AGENTGUARD_LLM_CONTENT, DEFAULTS.llmContent),
+    llmContentChars: resolveCount(process.env.AGENTGUARD_LLM_CONTENT_CHARS, DEFAULTS.llmContentChars),
   };
 }

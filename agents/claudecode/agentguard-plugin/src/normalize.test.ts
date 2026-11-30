@@ -21,6 +21,8 @@ const BASE_CONFIG: AgentGuardConfig = {
   agentguardUrl: "http://localhost:8080",
   holdFailPolicy: "deny",
   holdsEnabled: false,
+  llmContent: true,
+  llmContentChars: 4000,
 };
 
 describe("normalize", () => {
@@ -305,6 +307,8 @@ describe("normalizeLlmCallEvents", () => {
     timestamp: "2026-01-01T00:00:03.000Z", started_at: "2026-01-01T00:00:00.500Z", duration_ms: 2500,
     is_sidechain: false,
     input_tokens: 100, output_tokens: 40, cache_creation_input_tokens: 7, cache_read_input_tokens: 5000,
+    text: "", tool_calls: [], thinking_tokens: null, thinking_duration_ms: null, request: null,
+    usage_detail: {}, requested_model: "",
   };
   const input = { hook_event_name: "Stop", session_id: "s1" };
 
@@ -325,7 +329,58 @@ describe("normalizeLlmCallEvents", () => {
         cache_creation_input_tokens: 7, total_tokens: 140 },
       duration_ms: 2500, started_at: "2026-01-01T00:00:00.500Z",
       is_sidechain: false,
+      response: { text: "", text_chars: 0, tool_calls: [] },
     });
+  });
+
+  it("adds the response and the request settings (#330)", () => {
+    const [e] = normalizeLlmCallEvents(input, BASE_CONFIG, [{
+      ...call,
+      text: "I will read the file.",
+      tool_calls: [{ id: "toolu_1", name: "Read" }],
+      thinking_tokens: 120, thinking_duration_ms: 800,
+      request: { query_source: "repl_main_thread", max_tokens: 128000, effort: "medium", thinking: "adaptive" },
+    }]);
+    const data = JSON.parse(e.event_data) as Record<string, unknown>;
+    expect(data.response).toEqual({
+      text: "I will read the file.", text_chars: 21,
+      tool_calls: [{ id: "toolu_1", name: "Read" }],
+      thinking_tokens: 120, thinking_duration_ms: 800,
+    });
+    expect(data.request).toEqual({ query_source: "repl_main_thread", max_tokens: 128000, effort: "medium", thinking: "adaptive" });
+  });
+
+  it("adds the usage detail to usage and the requested model to request (#330)", () => {
+    const [e] = normalizeLlmCallEvents(input, BASE_CONFIG, [{
+      ...call,
+      usage_detail: { service_tier: "standard", cache_creation: { ephemeral_1h_input_tokens: 7, ephemeral_5m_input_tokens: 0 } },
+      requested_model: "claude-fable-5-2",
+    }]);
+    const data = JSON.parse(e.event_data) as Record<string, unknown>;
+    expect(data.usage).toEqual({
+      input_tokens: 100, output_tokens: 40, cache_read_input_tokens: 5000,
+      cache_creation_input_tokens: 7, total_tokens: 140,
+      service_tier: "standard", cache_creation: { ephemeral_1h_input_tokens: 7, ephemeral_5m_input_tokens: 0 },
+    });
+    expect(data.request).toEqual({ requested_model: "claude-fable-5-2" });
+  });
+
+  it("cuts the response text to the limit and keeps its full length", () => {
+    const [e] = normalizeLlmCallEvents(input, { ...BASE_CONFIG, llmContentChars: 10 }, [{ ...call, text: "x".repeat(25) }]);
+    expect(JSON.parse(e.event_data).response).toEqual({ text: "x".repeat(10), text_chars: 25, tool_calls: [] });
+  });
+
+  it("sends no response text when content is off, but keeps its length and the tool calls", () => {
+    const [e] = normalizeLlmCallEvents(input, { ...BASE_CONFIG, llmContent: false },
+      [{ ...call, text: "secret", tool_calls: [{ id: "toolu_1", name: "Read" }] }]);
+    expect(JSON.parse(e.event_data).response).toEqual({ text_chars: 6, tool_calls: [{ id: "toolu_1", name: "Read" }] });
+  });
+
+  it("leaves the request out when the transcript does not record it or has no settings", () => {
+    for (const request of [null, {}]) {
+      const [e] = normalizeLlmCallEvents(input, BASE_CONFIG, [{ ...call, request }]);
+      expect("request" in (JSON.parse(e.event_data) as object)).toBe(false);
+    }
   });
 
   it("leaves duration_ms out when the request time is unknown", () => {
@@ -385,6 +440,8 @@ describe("run_id is the turn id (#325)", () => {
       message_id: "m", request_id: "r", model: "claude-fable-5-2", stop_reason: "", prompt_id: "p-call",
       timestamp: "2026-01-01T00:00:03.000Z", started_at: "", duration_ms: null, is_sidechain: false,
       input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0,
+      text: "", tool_calls: [], thinking_tokens: null, thinking_duration_ms: null, request: null,
+    usage_detail: {}, requested_model: "",
     };
     const hook = { hook_event_name: "Stop", session_id: "s1", prompt_id: "p-hook" };
     const [own, fromHook] = normalizeLlmCallEvents(hook, BASE_CONFIG, [call, { ...call, prompt_id: "" }]);
