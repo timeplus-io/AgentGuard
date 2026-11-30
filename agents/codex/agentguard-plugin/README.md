@@ -101,11 +101,19 @@ configure the plugin.
 | `--deployment-name` | `AGENTGUARD_DEPLOYMENT_NAME` | `Local Dev` |
 | `--export` | `AGENTGUARD_CODEX_EXPORT` | `otel` |
 | `--endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` |
+| | `AGENTGUARD_LLM_CONTENT` | `true` |
+| | `AGENTGUARD_LLM_CONTENT_CHARS` | `4000` |
 
 `--export` is `otel` or `hooks`. Any other value (including `both`) is
 reported on stderr and treated as `otel`. `--endpoint` applies to the `otel`
 export only; the `hooks` export has its own settings, listed under
 [Hook-event export](#hook-event-export).
+
+`AGENTGUARD_LLM_CONTENT` and `AGENTGUARD_LLM_CONTENT_CHARS` apply to both
+exports. They control the response text of a model request: `false` (or `0`,
+`off`, `no`) leaves the text out and keeps its length, the tool calls and the
+phase; the second is the number of characters the text is cut to. See
+[The response of a model request](#the-response-of-a-model-request).
 
 Flags take precedence over environment variables. The plugin resolves every
 setting (flag, then environment variable, then the default above) before
@@ -156,9 +164,13 @@ Each of the 14 hooks becomes one row:
 | `tool_name` | The tool, on tool and permission hooks |
 | `model`, `provider` | The model slug; the provider from the session transcript, or `openai` |
 | `hook_decision` | `observe` |
-| `event_data` | The Codex hook payload as received (`prompt`, `last_assistant_message`, `tool_input`, `tool_response`, `tool_use_id`, `token_usage`, `cwd`, `source`, `trigger`, and the subagent's `agent_id` and `agent_type`), plus the two keys below |
+| `event_data` | The Codex hook payload as received (`prompt`, `last_assistant_message`, `tool_input`, `tool_response`, `tool_use_id`, `token_usage`, `cwd`, `source`, `trigger`, and the subagent's `agent_id` and `agent_type`), plus the keys below |
 
-Two keys are added to `event_data`:
+These keys are added to `event_data`:
+
+- `response` and `request` are on `post_model_request`, when the request is
+  found in the session transcript. See
+  [The response of a model request](#the-response-of-a-model-request).
 
 - `agentguard.export` is always `hooks`. On the `otel` path the app copies
   some spans into `agentguard_hook_events` with the same `agent_type`; this
@@ -246,6 +258,8 @@ Per span:
 | `codex.request.id`, `codex.request.attempt`, `codex.request.kind`, `codex.thread_id` | model request spans | `request_id`, `attempt_number`, `kind`, `thread_id` |
 | `codex.request.status`, `codex.request.error` | `post_model_request` | `status` (`completed`, `failed`, `cancelled`), `error` |
 | `llm.token_count.prompt`, `.completion`, `.total`, `.prompt_details.cache_read`, `.prompt_details.cache_write`, `.completion_details.reasoning` | `post_model_request`, when Codex reports usage | `token_usage` |
+| `agentguard.response.text`, `.text_chars`, `.tool_calls`, `.phase` | `post_model_request`, when the request is found in the session transcript | the response in the transcript; `tool_calls` is a JSON list of `{id, name}` |
+| `agentguard.request.effort`, `agentguard.request.summary` | `post_model_request`, same condition | the turn's `turn_context` in the transcript |
 | `output.value` | `stop`, `subagent_stop` | `last_assistant_message` |
 | `codex.stop_hook_active` | `stop`, `subagent_stop` | `stop_hook_active` |
 | `codex.agent_transcript_path` | `subagent_stop` | `agent_transcript_path` |
@@ -274,6 +288,34 @@ These are three separate records, so counting one does not count another:
 
 Subagent hooks carry the parent's `session.id`; `agentguard.subagent.id`
 identifies the child.
+
+### The response of a model request
+
+The `PostModelRequest` payload has the token usage of a request and none of
+its content. The plugin reads the content from the session transcript
+(`transcript_path`) and adds it to the `post_model_request` row or span:
+
+| Hook-event row (`event_data`) | Span attribute | Content |
+|---|---|---|
+| `response.text` | `agentguard.response.text` | The assistant text of the response, cut to `AGENTGUARD_LLM_CONTENT_CHARS`. Left out when `AGENTGUARD_LLM_CONTENT=false`. |
+| `response.text_chars` | `agentguard.response.text_chars` | Length of the text before the cut |
+| `response.tool_calls` | `agentguard.response.tool_calls` | The tool calls the response asked for, as `{id, name}`. The id is the transcript's `call_id`. Inputs and results are on the tool events. |
+| `response.phase` | `agentguard.response.phase` | `commentary` or `final_answer`, when Codex records it |
+| `request.effort`, `request.summary` | `agentguard.request.effort`, `agentguard.request.summary` | The reasoning settings of the turn |
+
+Notes:
+
+- The request is found by its turn and its token counts, because the hook and
+  the transcript share no id that is known to match. When it is not found
+  (a failed or cancelled attempt, a transcript that cannot be read, a format
+  this version does not know), the row or span is sent without these fields.
+- The transcript may not hold the response yet when the hook runs. The plugin
+  waits up to 0.5 seconds for it; Codex waits for the hook during that time.
+- Reasoning content is not sent: the transcript holds it encrypted. Its size
+  is `reasoning_output_tokens` in the token usage.
+- The span attributes are AgentGuard's own names, not OpenInference's
+  `llm.output_messages`, so the app does not show a line of commentary before
+  a tool call as the assistant's reply.
 
 ### What the AgentGuard app shows
 

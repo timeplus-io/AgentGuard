@@ -32,6 +32,8 @@ import json
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from agentguard_codex.transcript import ContentConfig, read_response
+
 #: Reported as the provider when the session transcript does not name one.
 DEFAULT_PROVIDER = "openai"
 
@@ -177,15 +179,19 @@ def _emit(
     start_time_ns: int | None = None,
     error: str | None = None,
     span: bool = True,
+    payload_extra: dict[str, Any] | None = None,
 ) -> None:
     attributes = {**_common_attributes(event), **(extra or {})}
     attributes = {k: v for k, v in attributes.items() if v is not None}
+    # What the plugin adds to the payload for the hook-event path. A span sink
+    # ignores the payload; it gets the same values as attributes.
+    payload = {**event, **payload_extra} if payload_extra else event
     if not span:
         hooks.emit_no_span(
             session_id=event["session_id"],
             run_id=event.get("turn_id"),
             attributes=attributes,
-            payload=event,
+            payload=payload,
         )
         return
     hooks.emit_span(
@@ -196,7 +202,7 @@ def _emit(
         attributes=attributes,
         start_time_ns=start_time_ns,
         error=error,
-        payload=event,
+        payload=payload,
     )
 
 
@@ -316,14 +322,47 @@ def _post_model_request(event: dict[str, Any], hooks: HookSink) -> None:
             if isinstance(value, int) and not isinstance(value, bool):
                 extra[attribute] = value
 
+    payload_extra = _model_response(event, extra)
+
     _emit(
         event,
         hooks,
         extra,
+        payload_extra=payload_extra,
         task_id=event.get("request_id"),
         start_time_ns=hooks.take_start(_model_request_key(event)),
         error=(error or "model request failed") if status == "failed" else None,
     )
+
+
+def _model_response(event: dict[str, Any], attributes: dict[str, Any]) -> dict[str, Any]:
+    """Add what the model answered, read from the rollout file.
+
+    Fills *attributes* (the span) and returns the ``response`` / ``request``
+    objects for the hook-event row. Both are empty when the request is not
+    found in the file. The span attributes are AgentGuard's own names, not
+    OpenInference's ``llm.output_messages``: this is the response of one
+    request, which may be a tool call with a line of commentary, and the app
+    decides separately whether to show it as an assistant message.
+    """
+    found = read_response(
+        event.get("transcript_path"), event.get("turn_id"), event.get("token_usage")
+    )
+    if found is None:
+        return {}
+    response = found.response_data(ContentConfig.from_env())
+    request = found.request_data()
+
+    attributes["agentguard.response.text"] = response.get("text")
+    attributes["agentguard.response.text_chars"] = response["text_chars"]
+    attributes["agentguard.response.tool_calls"] = json.dumps(
+        response["tool_calls"], ensure_ascii=False
+    )
+    attributes["agentguard.response.phase"] = response.get("phase")
+    attributes["agentguard.request.effort"] = request.get("effort")
+    attributes["agentguard.request.summary"] = request.get("summary")
+
+    return {"response": response, **({"request": request} if request else {})}
 
 
 def _stop(event: dict[str, Any], hooks: HookSink) -> None:

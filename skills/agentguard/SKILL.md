@@ -326,6 +326,8 @@ export AGENTGUARD_DATABASE=<AGENTGUARD_DATABASE>
 
 Tell the user that the app does not yet turn Codex hook-event rows into CIM events and metrics ([timeplus-io/apps#71](https://github.com/timeplus-io/apps/issues/71)), so on this export the rows are in `agentguard_hook_events` only.
 
+Optional, on either export (plugin 0.4.0 or later): each model request carries the response text, cut to 4,000 characters. Only if the user asks to keep model text out of Timeplus, add `export AGENTGUARD_LLM_CONTENT=false`; to change the cut, `export AGENTGUARD_LLM_CONTENT_CHARS=<n>`.
+
 ### 4. Trust the hooks
 
 Start Codex and run `/hooks` once to review and trust the AgentGuard entries. Codex skips new or changed hooks until the user does this, so it is needed again after adding events.

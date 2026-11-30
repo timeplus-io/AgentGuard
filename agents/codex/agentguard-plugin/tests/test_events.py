@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLUGIN_ROOT)
@@ -713,6 +714,104 @@ class CoverageTests(unittest.TestCase):
             for group in self.sample[event_name]:
                 for hook in group["hooks"]:
                     self.assertLessEqual(hook["timeout"], 3)
+
+
+
+class ModelResponseTests(unittest.TestCase):
+    """PostModelRequest with a rollout file that holds the response."""
+
+    USAGE = {"input_tokens": 100, "output_tokens": 38, "total_tokens": 138}
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, "rollout.jsonl")
+        records = [
+            {"type": "turn_context", "payload": {"turn_id": "t1", "effort": "high"}},
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "phase": "commentary",
+                    "content": [{"type": "output_text", "text": "Running the tests."}],
+                },
+            },
+            {
+                "type": "response_item",
+                "payload": {"type": "function_call", "call_id": "call_1", "name": "shell"},
+            },
+            {"type": "token_usage_record", "payload": {"turn_id": "t1", "usage": self.USAGE}},
+        ]
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(record) + "\n" for record in records)
+        self.event = {
+            **COMMON,
+            "transcript_path": self.path,
+            "hook_event_name": "PostModelRequest",
+            "request_id": "req_1",
+            "status": "completed",
+            "token_usage": self.USAGE,
+        }
+
+    def emit(self, event: dict) -> dict:
+        hooks = RecordingHooks()
+        dispatch(event, hooks)
+        (_, _, kwargs), = hooks.calls
+        return kwargs
+
+    def test_response_and_request_on_span_and_payload(self) -> None:
+        span = self.emit(self.event)
+
+        attributes = span["attributes"]
+        self.assertEqual(attributes["agentguard.response.text"], "Running the tests.")
+        self.assertEqual(attributes["agentguard.response.text_chars"], 18)
+        self.assertEqual(
+            json.loads(attributes["agentguard.response.tool_calls"]),
+            [{"id": "call_1", "name": "shell"}],
+        )
+        self.assertEqual(attributes["agentguard.response.phase"], "commentary")
+        self.assertEqual(attributes["agentguard.request.effort"], "high")
+        self.assertNotIn("agentguard.request.summary", attributes)
+        # Not the OpenInference name the app reads as the assistant message.
+        self.assertNotIn("llm.output_messages.0.message.content", attributes)
+
+        self.assertEqual(
+            span["payload"],
+            {
+                **self.event,
+                "response": {
+                    "text": "Running the tests.",
+                    "text_chars": 18,
+                    "tool_calls": [{"id": "call_1", "name": "shell"}],
+                    "phase": "commentary",
+                },
+                "request": {"effort": "high"},
+            },
+        )
+
+    def test_content_switch_and_limit(self) -> None:
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+
+        os.environ["AGENTGUARD_LLM_CONTENT_CHARS"] = "7"
+        span = self.emit(self.event)
+        self.assertEqual(span["attributes"]["agentguard.response.text"], "Running")
+        self.assertEqual(span["payload"]["response"]["text"], "Running")
+
+        os.environ["AGENTGUARD_LLM_CONTENT"] = "false"
+        span = self.emit(self.event)
+        self.assertNotIn("agentguard.response.text", span["attributes"])
+        self.assertNotIn("text", span["payload"]["response"])
+        self.assertEqual(span["attributes"]["agentguard.response.text_chars"], 18)
+
+    def test_request_not_in_the_file_is_exported_as_before(self) -> None:
+        event = {**self.event, "token_usage": {"input_tokens": 1, "output_tokens": 1}}
+        with mock.patch("agentguard_codex.transcript.WAIT_SECONDS", 0):
+            span = self.emit(event)
+
+        self.assertIs(span["payload"], event)
+        self.assertFalse([k for k in span["attributes"] if k.startswith("agentguard.re")])
 
 
 if __name__ == "__main__":
