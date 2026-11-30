@@ -345,8 +345,16 @@ def _model_response(event: dict[str, Any], attributes: dict[str, Any]) -> dict[s
     request, which may be a tool call with a line of commentary, and the app
     decides separately whether to show it as an assistant message.
     """
+    kind = event.get("kind")
+    if isinstance(kind, str) and "compaction" in kind:
+        # The summary a compaction request returns is not a response item, and
+        # Codex writes it to the file after the hook: there is nothing to wait for.
+        return {}
     found = read_response(
-        event.get("transcript_path"), event.get("turn_id"), event.get("token_usage")
+        event.get("transcript_path"),
+        event.get("turn_id"),
+        event.get("token_usage"),
+        event.get("response_id"),
     )
     if found is None:
         return {}

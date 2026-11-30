@@ -805,6 +805,34 @@ class ModelResponseTests(unittest.TestCase):
         self.assertNotIn("text", span["payload"]["response"])
         self.assertEqual(span["attributes"]["agentguard.response.text_chars"], 18)
 
+    def test_live_file_without_the_closing_line(self) -> None:
+        # Codex writes token_usage_record after the hook has returned (#335).
+        with open(self.path, encoding="utf-8") as f:
+            lines = f.readlines()
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.writelines(lines[:-1])
+
+        def no_wait(_: float) -> None:
+            self.fail("must not wait")
+
+        with mock.patch("agentguard_codex.transcript.time.sleep", no_wait):
+            span = self.emit({**self.event, "response_id": "resp_1"})
+
+        self.assertEqual(span["payload"]["response"]["text"], "Running the tests.")
+        self.assertEqual(
+            span["payload"]["response"]["tool_calls"], [{"id": "call_1", "name": "shell"}]
+        )
+        self.assertEqual(span["payload"]["request"], {"effort": "high"})
+
+    def test_compaction_request_does_not_read_the_file(self) -> None:
+        event = {**self.event, "kind": "foreground_compaction"}
+        with mock.patch("agentguard_codex.events.read_response") as read:
+            span = self.emit(event)
+
+        read.assert_not_called()
+        self.assertIs(span["payload"], event)
+        self.assertFalse([k for k in span["attributes"] if k.startswith("agentguard.re")])
+
     def test_request_not_in_the_file_is_exported_as_before(self) -> None:
         event = {**self.event, "token_usage": {"input_tokens": 1, "output_tokens": 1}}
         with mock.patch("agentguard_codex.transcript.WAIT_SECONDS", 0):

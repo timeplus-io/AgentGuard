@@ -299,18 +299,36 @@ its content. The plugin reads the content from the session transcript
 |---|---|---|
 | `response.text` | `agentguard.response.text` | The assistant text of the response, cut to `AGENTGUARD_LLM_CONTENT_CHARS`. Left out when `AGENTGUARD_LLM_CONTENT=false`. |
 | `response.text_chars` | `agentguard.response.text_chars` | Length of the text before the cut |
-| `response.tool_calls` | `agentguard.response.tool_calls` | The tool calls the response asked for, as `{id, name}`. The id is the transcript's `call_id`. Inputs and results are on the tool events. |
+| `response.tool_calls` | `agentguard.response.tool_calls` | The tool calls the response asked for, as `{id, name}`. The id is the model's call id (the transcript's `call_id`); see the note on tool call ids below. Inputs and results are on the tool events. |
 | `response.phase` | `agentguard.response.phase` | `commentary` or `final_answer`, when Codex records it |
 | `request.effort`, `request.summary` | `agentguard.request.effort`, `agentguard.request.summary` | The reasoning settings of the turn |
 
 Notes:
 
-- The request is found by its turn and its token counts, because the hook and
-  the transcript share no id that is known to match. When it is not found
-  (a failed or cancelled attempt, a transcript that cannot be read, a format
-  this version does not know), the row or span is sent without these fields.
-- The transcript may not hold the response yet when the hook runs. The plugin
-  waits up to 0.5 seconds for it; Codex waits for the hook during that time.
+- When the hook runs, the transcript holds the items of the response and not
+  yet the `token_usage_record` line that closes the request: Codex writes that
+  line after the hook has returned (seen with Codex 0.172.0). The plugin takes
+  the response items written since the previous request of the turn. In a
+  transcript that already has the closing line, the request is found by its
+  `response_id`, or by its turn and token counts when there is no id.
+- The plugin does not wait in the usual case. Only when the transcript has
+  nothing of the request yet does it wait, up to 0.25 seconds; Codex waits for
+  the hook during that time.
+- The fields are left out for a failed or cancelled attempt, for a compaction
+  request (its summary is not a response item), and when the transcript cannot
+  be read or has a format this version does not know.
+- **Tool call ids.** For a function the model calls directly (`spawn_agent`,
+  `wait_agent`), the id equals the `tool_use_id` of the tool hooks. For shell
+  commands it does not: the model calls `exec` with a script, and each command
+  the script runs is a tool call with a `tool_use_id` of its own (`exec-…`).
+  One `exec` call can run several commands. To link them, use time: Codex
+  starts the tool calls of a request before or about when it reports the
+  request as completed, so they begin between its `pre_model_request` and the
+  next one.
+- `PostModelRequest` and the tool hooks of the same response run at about the
+  same time, in no fixed order. The duration of a request can include the
+  start of its tool calls, and its `post_model_request` row can arrive after
+  the `pre_tool_use` row of a call it asked for.
 - Reasoning content is not sent: the transcript holds it encrypted. Its size
   is `reasoning_output_tokens` in the token usage.
 - The span attributes are AgentGuard's own names, not OpenInference's
