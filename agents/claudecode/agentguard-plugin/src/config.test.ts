@@ -167,4 +167,32 @@ describe("resolveConfig ingest API selection (#299)", () => {
     process.env.AGENTGUARD_WORKSPACE = "ws-42";
     expect(resolveConfig().workspace).toBe("ws-42");
   });
+
+  it("sends the response text of model requests by default, cut to 4000 characters", () => {
+    const cfg = resolveConfig();
+    expect(cfg.llmContent).toBe(true);
+    expect(cfg.llmContentChars).toBe(4000);
+  });
+
+  it("turns the response text off with AGENTGUARD_LLM_CONTENT", () => {
+    for (const v of ["false", "FALSE", "0", "off", "no"]) {
+      process.env.AGENTGUARD_LLM_CONTENT = v;
+      expect(resolveConfig().llmContent).toBe(false);
+    }
+    for (const v of ["true", "1", "", "anything"]) {
+      process.env.AGENTGUARD_LLM_CONTENT = v;
+      expect(resolveConfig().llmContent).toBe(true);
+    }
+  });
+
+  it("reads the text limit from AGENTGUARD_LLM_CONTENT_CHARS and ignores a bad value", () => {
+    process.env.AGENTGUARD_LLM_CONTENT_CHARS = "500";
+    expect(resolveConfig().llmContentChars).toBe(500);
+    process.env.AGENTGUARD_LLM_CONTENT_CHARS = "0";
+    expect(resolveConfig().llmContentChars).toBe(0);
+    for (const v of ["abc", "-5", ""]) {
+      process.env.AGENTGUARD_LLM_CONTENT_CHARS = v;
+      expect(resolveConfig().llmContentChars).toBe(4000);
+    }
+  });
 });

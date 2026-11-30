@@ -13,7 +13,7 @@ Claude Code supports [hooks](https://code.claude.com/docs/en/hooks) — shell co
 For every hook except `PreToolUse`, the plugin:
 1. Reads the event JSON from stdin
 2. Normalizes it to the `HookEvent` schema and POSTs to Timeplus async (fire-and-forget HTTP)
-3. On `Stop` and `SubagentStop`, additionally reads the transcript and posts one `llm_call` event per model request with its token usage (see [Token usage](#token-usage-llm_call-events-and-_llm_usage))
+3. On `Stop` and `SubagentStop`, additionally reads the transcript and posts one `llm_call` event per model request with its token usage and its response (see [Token usage](#token-usage-llm_call-events-and-_llm_usage))
 4. On `UserPromptSubmit` and `Stop`, additionally reads `transcript_path`, parses the JSONL conversation log, and posts a synthetic `prompt_context` or `llm_context` event carrying the full conversation history (truncated to `AGENTGUARD_TRANSCRIPT_MESSAGES`/`AGENTGUARD_TRANSCRIPT_CONTENT_CHARS`)
 5. Exits 0 — never blocks
 
@@ -75,7 +75,7 @@ If `AGENTGUARD_HOLDS_ENABLED` is `false`, `PreToolUse` writes a permissive `perm
 
 ### Token usage (`llm_call` events and `_llm_usage`)
 
-Claude Code has no hook per model request, so the plugin reads token usage from the transcript:
+Claude Code has no hook per model request, so the plugin reads the requests, their token usage and their responses from the transcript:
 
 | Trigger event  | What is sent |
 |----------------|--------------|
@@ -91,16 +91,38 @@ Claude Code has no hook per model request, so the plugin reads token usage from 
   "message_id": "msg_01…", "request_id": "req_01…",
   "model": "claude-sonnet-4-6", "stop_reason": "tool_use",
   "usage": { "input_tokens": 12, "output_tokens": 538, "cache_read_input_tokens": 91230,
-             "cache_creation_input_tokens": 0, "total_tokens": 550 },
+             "cache_creation_input_tokens": 0, "total_tokens": 550,
+             "cache_creation": { "ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0 },
+             "server_tool_use": { "web_search_requests": 0, "web_fetch_requests": 0 },
+             "service_tier": "standard", "speed": "standard", "inference_geo": "global" },
   "duration_ms": 6354, "started_at": "2026-01-01T00:00:00.500Z",
-  "is_sidechain": false
+  "is_sidechain": false,
+  "response": {
+    "text": "I will read the file first.", "text_chars": 27,
+    "tool_calls": [ { "id": "toolu_01…", "name": "Read" } ],
+    "thinking_tokens": 375, "thinking_duration_ms": 3867
+  },
+  "request": { "query_source": "repl_main_thread", "max_tokens": 128000, "effort": "medium", "thinking": "adaptive",
+               "requested_model": "claude-sonnet-4-6" }
 }
 ```
 
 - `usage` has the meaning of the Anthropic API: `input_tokens` does not include cached tokens, and `total_tokens` is `input_tokens + output_tokens`.
+- From 0.9.0 `usage` also has, when the transcript reports them and under the names of the Anthropic API: `cache_creation` (the cache writes split by lifetime, which are priced differently), `server_tool_use` (web searches and fetches run by the API), `service_tier`, `speed` and `inference_geo`.
 - `duration_ms` is the time from the request to the last part of the response. It needs the `api-request` entries of the transcript; when they are absent (older Claude Code versions) `duration_ms` and `started_at` are left out.
 - Sub-agent rows have `is_sidechain: true`, `subagent_id` and `subagent_type`.
 - A response that the transcript stores as several entries (one per content block) is counted once, by `message.id`.
+
+`response` is what the model answered (from 0.9.0):
+
+- `text` is the text blocks of the response joined by a newline, cut to `AGENTGUARD_LLM_CONTENT_CHARS` characters (default 4000). `text_chars` is the full length, so `text_chars` greater than the length of `text` means the text was cut. With `AGENTGUARD_LLM_CONTENT=false` no `text` is sent; `text_chars` and the fields below still are.
+- `tool_calls` lists the tool calls the response asked for, by `id` and `name`. The `id` is the `tool_use_id` of the `before_tool_call` and `after_tool_call` rows, so a tool call can be linked to the model request that asked for it. The inputs are not repeated here; they are on the tool rows.
+- `thinking_tokens` and `thinking_duration_ms` give the size of thinking. Claude Code stores a thinking block without its text, so the text cannot be sent. Each is left out when the transcript does not report it.
+- A response with tool calls only has `"text": ""` and `"text_chars": 0`.
+
+`request` holds the settings the request was sent with, from the `api-request` entry of the transcript: `query_source` (what made the request, e.g. `repl_main_thread`), `max_tokens`, `effort` and `thinking` (the thinking mode), and `requested_model`, the model Claude Code asked for (the `model` of the row is the one that answered). Each is left out when the transcript does not record it (older Claude Code versions), and `request` as a whole when none is recorded. The content of the request (the conversation sent to the model) is not sent per request; the `prompt_context` and `llm_context` rows carry the conversation per turn.
+
+The response text is sent as the model wrote it: the plugin does not redact it, as it does not redact tool inputs, tool results or the context events.
 
 `_llm_usage` is the usage of the **turn**, not of the session: `{ scope: "turn", input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens, total_tokens, duration_ms, llm_calls, model, context_tokens, models[] }`. `model` is the model of the last request, `context_tokens` the prompt size of the last main-thread request (input + cache read + cache write), and `models[]` the same counts per model. To get totals, sum the `llm_call` rows; do not add `_llm_usage` to them.
 
@@ -171,6 +193,8 @@ Set these environment variables in your shell profile (e.g. `~/.zshrc` or `~/.ba
 | `AGENTGUARD_TRANSCRIPT_MESSAGES`      | `50`                        | Max messages included in context events                                     |
 | `AGENTGUARD_STATE_DIR`                | `<tmp>/agentguard-claudecode` | Where the plugin keeps what it already sent for each sub-agent              |
 | `AGENTGUARD_TRANSCRIPT_CONTENT_CHARS` | `10000`                     | Max chars per content block in transcript                                   |
+| `AGENTGUARD_LLM_CONTENT`              | `true`                      | Send the response text of each model request on its `llm_call` row. `false` (also `0`, `off`, `no`) sends its length only |
+| `AGENTGUARD_LLM_CONTENT_CHARS`        | `4000`                      | Max chars of response text per `llm_call` row                               |
 
 Example:
 

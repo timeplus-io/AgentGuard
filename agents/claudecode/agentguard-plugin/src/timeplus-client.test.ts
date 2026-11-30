@@ -17,6 +17,8 @@ const BASE_CONFIG: AgentGuardConfig = {
   agentguardUrl: "http://localhost:8080",
   holdFailPolicy: "deny",
   holdsEnabled: false,
+  llmContent: true,
+  llmContentChars: 4000,
 };
 
 const SAMPLE_EVENT: HookEvent = {
