@@ -174,6 +174,8 @@ export AGENTGUARD_DEPLOYMENT_NAME="Local Dev"
 
    The two exports are alternatives: the plugin uses exactly one, and an unknown `AGENTGUARD_CODEX_EXPORT` value falls back to `otel`. The app does not yet turn Codex hook-event rows into CIM events and metrics ([timeplus-io/apps#71](https://github.com/timeplus-io/apps/issues/71)).
 
+   Optional, on either export: each model request carries the response the model gave (text cut to 4,000 characters, the tool calls it asked for, the reasoning settings), read from the session transcript (plugin 0.4.0 or later). Set `AGENTGUARD_LLM_CONTENT=false` to leave the text out, or `AGENTGUARD_LLM_CONTENT_CHARS=<n>` to change the cut.
+
 4. Start Codex and run `/hooks` once to review and trust the AgentGuard entries. Codex skips new or changed hooks until you do, so repeat this after adding events on an upgrade.
 
 With the default export, Codex spans go to the app's OTLP/HTTP input (port `4318`), not to `agentguard_hook_events`, so the Verify query below does not apply. (With `AGENTGUARD_CODEX_EXPORT=hooks` it does: look for `agent_type = 'codex'`.) Check the default export with:

@@ -266,7 +266,9 @@ The Codex plugin has two export paths and uses one of them. On the default path 
 | working directory | `json_value(event_data, '$.cwd')` |
 | token usage | `event_data.token_usage` on `post_model_request`: `input_tokens`, `output_tokens`, `total_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `reasoning_output_tokens`. Codex counts cached tokens inside `input_tokens`. |
 | LLM latency | `event_data` key `agentguard.duration_ms` on `post_model_request` |
-| `raw_event_data` | `event_data` (the Codex hook payload plus the two `agentguard.*` keys) |
+| LLM response | `event_data.response` on `post_model_request` (plugin 0.4.0 or later, when the request is found in the session transcript): `text` (cut to `AGENTGUARD_LLM_CONTENT_CHARS`, absent with `AGENTGUARD_LLM_CONTENT=false`), `text_chars`, `tool_calls` (`[{id, name}]`, the id is the tool call id), `phase` (`commentary` / `final_answer`). The same shape as `response` on Claude Code `llm_call` rows, without the thinking fields. |
+| LLM request settings | `event_data.request` on `post_model_request`: `effort`, `summary` |
+| `raw_event_data` | `event_data` (the Codex hook payload plus the two `agentguard.*` keys, and `response` / `request` on `post_model_request`) |
 
 ---
 
