@@ -128,7 +128,11 @@ The response text is sent as the model wrote it: the plugin does not redact it, 
 
 Claude Code writes the last response of a turn to the transcript shortly after `Stop` fires (about 100 ms), so on `Stop` the plugin re-reads the transcript until that response is there, for at most 1.5 s. A turn that made no model request waits the full 1.5 s.
 
-Limits: requests that Claude Code does not write to the transcript (for example compaction and its small background requests) are not counted; a turn that ends without `Stop` is reported with the next `Stop`.
+Limits:
+
+- **Not live.** Claude Code has no hook per model request, so the `llm_call` rows of a turn are sent together when the turn ends (`Stop`), and those of a sub-agent when it ends. Each row has the time of its own response as `event_time`, but while a turn is running Timeplus has its prompt and tool calls and none of its model requests. A live view (for example the trace of a running turn in the Agent Monitor) shows no LLM calls and no token usage for that turn until it ends.
+- **A turn that ends without `Stop`** (the user interrupts it, or it ends on an API error) is reported with the next `Stop` of the session. If the session ends first, its requests are not sent.
+- **Requests that Claude Code does not write to the transcript** (for example compaction and its small background requests) are not counted.
 
 ### Sub-agent start and end
 
