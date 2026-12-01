@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { send, sendBatch } from "./timeplus-client.js";
+import { buildIngestUrl, send, sendBatch } from "./timeplus-client.js";
 import type { AgentGuardConfig } from "./config.js";
 import type { HookEvent } from "./timeplus-client.js";
 
@@ -11,6 +11,7 @@ const BASE_CONFIG: AgentGuardConfig = {
   stream: "agentguard_hook_events",
   username: "proton",
   password: "",
+  apiKey: "",
   agentId: "a",
   deploymentId: "d",
   deploymentName: "D",
@@ -210,5 +211,31 @@ describe("send via the Timeplus REST API (#299)", () => {
     );
     const headers = init.headers as Record<string, string>;
     expect(headers["Authorization"]).toBe(`Basic ${btoa("proton:")}`);
+  });
+
+  it("sends the API key in place of Basic auth in rest mode (#337)", async () => {
+    await send(SAMPLE_EVENT, { ...REST_CONFIG, apiKey: "tpk_id_secret" });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(buildIngestUrl(REST_CONFIG));
+    const headers = init.headers as Record<string, string>;
+    expect(headers["X-Api-Key"]).toBe("tpk_id_secret");
+    expect(headers["Authorization"]).toBeUndefined();
+    expect(headers["Content-Type"]).toBe("application/json");
+  });
+
+  it("does not send the API key to timeplusd, and says once that it is ignored (#337)", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const config: AgentGuardConfig = { ...BASE_CONFIG, ingestApi: "timeplusd", apiKey: "tpk_id_secret" };
+    await send(SAMPLE_EVENT, config);
+    await send(SAMPLE_EVENT, config);
+    for (const call of fetchMock.mock.calls as [string, RequestInit][]) {
+      const headers = call[1].headers as Record<string, string>;
+      expect(headers["X-Api-Key"]).toBeUndefined();
+      expect(headers["Authorization"]).toBe(`Basic ${btoa("proton:")}`);
+    }
+    const lines = stderr.mock.calls.map((c) => String(c[0]));
+    stderr.mockRestore();
+    expect(lines.filter((l) => l.includes("AGENTGUARD_API_KEY is ignored"))).toHaveLength(1);
+    expect(lines.join("")).not.toContain("tpk_id_secret");
   });
 });

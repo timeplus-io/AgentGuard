@@ -24,6 +24,22 @@ There is no installer script and no AgentGuard server to point at: each plugin i
 
 Both modes use the same Timeplus username/password (Basic auth) and send the same payload; only the URL path differs.
 
+### API key (REST API only)
+
+From Timeplus REST API 3.5.4, the Claude Code plugin (0.10.0 or later) and the Codex plugin on its `hooks` export (0.5.0 or later) can authenticate with an API key instead of a username and password, so no password is kept on the agent host:
+
+```bash
+export AGENTGUARD_INGEST_API=rest
+export AGENTGUARD_TIMEPLUS_URL=http://<host>:8000
+export AGENTGUARD_API_KEY=tpk_...
+```
+
+- Create the key as the Timeplus user the events should be written as, with the `ingest` scope. It can be limited to the stream `ag.agentguard_hook_events`.
+- With a key set, the username and password are not sent.
+- timeplusd (port 3218) does not accept a key: in `timeplusd` mode the key is ignored and the username and password are used. Setting a key does not change the ingest mode.
+- A key stops working when it is revoked or expires, or when its owner changes their password; ingest then fails with 401 and a new key is needed.
+- The OpenClaw and Hermes plugins, and the OTel channel (port 4318), do not take a key.
+
 ## Claude Code
 
 1. Install the hook binary:
@@ -210,6 +226,7 @@ Rows should appear within a few seconds of agent activity. If nothing arrives, c
 | `AGENTGUARD_STREAM` | `stream` | `agentguard_hook_events` | Target stream |
 | `AGENTGUARD_USERNAME` | `username` | `proton` | Timeplus username |
 | `AGENTGUARD_PASSWORD` | `password` | _(empty)_ | Timeplus password |
+| `AGENTGUARD_API_KEY` | — | _(empty)_ | Claude Code, Codex (`hooks` export): API key sent in place of the username and password; `rest` mode only (see [API key](#api-key-rest-api-only)) |
 | `AGENTGUARD_AGENT_ID` | — | hostname | Identifies this agent instance (Claude Code, Hermes, Codex) |
 | `AGENTGUARD_DEPLOYMENT_ID` | `deploymentId` | `default` / `local` | Logical deployment group |
 | `AGENTGUARD_DEPLOYMENT_NAME` | `deploymentName` | | Human-readable deployment label |

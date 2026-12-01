@@ -52,6 +52,16 @@ describe("resolveConfig", () => {
     expect(resolveConfig().deploymentName).toBe("Production");
   });
 
+  it("has no API key unless AGENTGUARD_API_KEY is set (#337)", () => {
+    expect(resolveConfig().apiKey).toBe("");
+    process.env.AGENTGUARD_API_KEY = "  ";
+    expect(resolveConfig().apiKey).toBe("");
+    process.env.AGENTGUARD_API_KEY = " tpk_id_secret\n";
+    expect(resolveConfig().apiKey).toBe("tpk_id_secret");
+    // A key does not select the ingest API.
+    expect(resolveConfig().ingestApi).toBe("timeplusd");
+  });
+
   it("reads AGENTGUARD_USERNAME and AGENTGUARD_PASSWORD from env", () => {
     process.env.AGENTGUARD_USERNAME = "admin";
     process.env.AGENTGUARD_PASSWORD = "secret";

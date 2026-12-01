@@ -148,9 +148,33 @@ export AGENTGUARD_PASSWORD=<timeplus-password>
 | `AGENTGUARD_STREAM` | `agentguard_hook_events` | Target stream |
 | `AGENTGUARD_USERNAME` | `proton` | Timeplus username (Basic auth) |
 | `AGENTGUARD_PASSWORD` | _(empty)_ | Timeplus password (Basic auth) |
+| `AGENTGUARD_API_KEY` | _(empty)_ | Timeplus API key (`tpk_...`), sent as `X-Api-Key` in place of the username and password. Used only with `AGENTGUARD_INGEST_API=rest` (Timeplus REST API 3.5.4 or later); ignored in `timeplusd` mode |
 
 These are the settings the other hook-event plugins use, with the same
 meaning. They have no flags.
+
+With the Timeplus REST API (3.5.4 or later) the plugin can use an API key, so
+no password is kept on the agent host:
+
+```bash
+export AGENTGUARD_CODEX_EXPORT=hooks
+export AGENTGUARD_INGEST_API=rest
+export AGENTGUARD_TIMEPLUS_URL=http://timeplus.example.com:8000
+export AGENTGUARD_API_KEY=tpk_...
+```
+
+- Create the key as the Timeplus user the events should be written as, with
+  the `ingest` scope. It can be limited to the one stream the plugin writes,
+  `ag.agentguard_hook_events`.
+- With a key set, `AGENTGUARD_USERNAME` and `AGENTGUARD_PASSWORD` are not sent.
+- timeplusd (port 3218) does not accept a key. In `timeplusd` mode the key is
+  ignored, the username and password are used, and the plugin says so on
+  stderr. Setting a key does not change the ingest mode.
+- A key stops working when it is revoked or expires, or when its owner changes
+  their password. Ingest then fails with 401, reported on stderr, and the
+  Codex turn is not affected; create a new key.
+- The key is for this export only. The `otel` export sends to the OTLP input
+  (port 4318), which does not take a key.
 
 Each of the 14 hooks becomes one row:
 

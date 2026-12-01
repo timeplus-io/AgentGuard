@@ -10,7 +10,10 @@ Ingest modes (``AGENTGUARD_INGEST_API``):
 * ``rest``: the Timeplus REST API,
   ``POST {url}/{workspace}/api/v1beta2/streams/{stream}/ingest?db={db}``
 
-Both take Basic auth and the same ``{"columns", "data"}`` body.
+Both take Basic auth and the same ``{"columns", "data"}`` body. The Timeplus
+REST API also takes an API key (``AGENTGUARD_API_KEY``) in place of the
+username and password; timeplusd does not, so a key is used in ``rest`` mode
+only.
 """
 
 from __future__ import annotations
@@ -76,6 +79,8 @@ class IngestConfig:
     password: str = ""
     ingest_api: str = "timeplusd"
     workspace: str = "default"
+    #: A Timeplus REST API key (``tpk_...``). Used in ``rest`` mode only.
+    api_key: str = ""
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> IngestConfig:
@@ -99,7 +104,16 @@ class IngestConfig:
                 else "timeplusd"
             ),
             workspace=get("AGENTGUARD_WORKSPACE", default.workspace),
+            api_key=env.get("AGENTGUARD_API_KEY", "").strip(),
         )
+
+    def uses_api_key(self) -> bool:
+        """True when requests are authenticated with the API key."""
+        return bool(self.api_key) and self.ingest_api == "rest"
+
+    def ignores_api_key(self) -> bool:
+        """True when a key is set and not used: timeplusd does not accept one."""
+        return bool(self.api_key) and self.ingest_api != "rest"
 
     def ingest_url(self) -> str:
         base = self.url.rstrip("/")
@@ -112,7 +126,9 @@ class IngestConfig:
 
     def headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
-        if self.username:
+        if self.uses_api_key():
+            headers["X-Api-Key"] = self.api_key
+        elif self.username:
             token = b64encode(f"{self.username}:{self.password}".encode()).decode()
             headers["Authorization"] = f"Basic {token}"
         return headers

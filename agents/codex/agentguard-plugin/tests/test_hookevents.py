@@ -122,6 +122,41 @@ class IngestConfigTests(unittest.TestCase):
         token = config.headers()["Authorization"].removeprefix("Basic ")
         self.assertEqual(base64.b64decode(token).decode(), "alice:secret")
 
+    def test_api_key_replaces_basic_auth_in_rest_mode(self) -> None:
+        config = IngestConfig.from_env(
+            {
+                "AGENTGUARD_INGEST_API": "rest",
+                "AGENTGUARD_API_KEY": " tpk_id_secret\n",
+                "AGENTGUARD_USERNAME": "alice",
+                "AGENTGUARD_PASSWORD": "secret",
+            }
+        )
+
+        self.assertTrue(config.uses_api_key())
+        self.assertFalse(config.ignores_api_key())
+        self.assertEqual(
+            config.headers(),
+            {"Content-Type": "application/json", "X-Api-Key": "tpk_id_secret"},
+        )
+
+    def test_api_key_is_not_sent_to_timeplusd(self) -> None:
+        config = IngestConfig.from_env(
+            {"AGENTGUARD_API_KEY": "tpk_id_secret", "AGENTGUARD_USERNAME": "alice"}
+        )
+
+        # A key does not select the ingest API.
+        self.assertEqual(config.ingest_api, "timeplusd")
+        self.assertFalse(config.uses_api_key())
+        self.assertTrue(config.ignores_api_key())
+        self.assertNotIn("X-Api-Key", config.headers())
+        self.assertTrue(config.headers()["Authorization"].startswith("Basic "))
+
+    def test_blank_api_key_is_no_key(self) -> None:
+        config = IngestConfig.from_env({"AGENTGUARD_INGEST_API": "rest", "AGENTGUARD_API_KEY": " "})
+
+        self.assertFalse(config.uses_api_key())
+        self.assertIn("Authorization", config.headers())
+
     def test_empty_env_values_fall_back_to_defaults(self) -> None:
         config = IngestConfig.from_env({"AGENTGUARD_TIMEPLUS_URL": "", "AGENTGUARD_DATABASE": ""})
 
@@ -322,6 +357,36 @@ class CommandTests(unittest.TestCase):
             {"/default/api/v1beta2/streams/agentguard_hook_events/ingest?db=ag"},
         )
         self.assertEqual(len(rows), len(EVENTS))
+
+    def test_rest_ingest_with_api_key(self) -> None:
+        self.env.update(
+            AGENTGUARD_CODEX_EXPORT="hooks",
+            AGENTGUARD_INGEST_API="rest",
+            AGENTGUARD_API_KEY="tpk_id_secret",
+        )
+
+        rows = self.run_session()
+
+        self.assertEqual(len(rows), len(EVENTS))
+        for _, headers, _ in self.server.requests:
+            sent = {name.lower(): value for name, value in headers.items()}
+            self.assertEqual(sent.get("x-api-key"), "tpk_id_secret")
+            self.assertNotIn("authorization", sent)
+
+    def test_api_key_with_timeplusd_ingest_is_ignored_and_reported(self) -> None:
+        self.env.update(AGENTGUARD_API_KEY="tpk_id_secret")
+
+        result = run_hook(EVENTS[0], self.env, "--export", "hooks")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("AGENTGUARD_API_KEY is ignored", result.stderr)
+        self.assertNotIn("tpk_id_secret", result.stderr)
+        self.assertEqual(len(self.server.requests), 1)
+        sent = {name.lower(): value for name, value in self.server.requests[0][1].items()}
+        self.assertNotIn("x-api-key", sent)
+        token = sent["authorization"].removeprefix("Basic ")
+        self.assertEqual(base64.b64decode(token).decode(), "alice:secret")
 
     def test_pre_and_post_events_are_paired_across_processes(self) -> None:
         rows = self.run_session("--export", "hooks")

@@ -40,7 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
             "input (--export otel), or as rows in agentguard_hook_events\n"
             "(--export hooks, configured with the AGENTGUARD_TIMEPLUS_URL,\n"
             "AGENTGUARD_INGEST_API, AGENTGUARD_USERNAME and AGENTGUARD_PASSWORD\n"
-            "environment variables)."
+            "environment variables; with AGENTGUARD_INGEST_API=rest,\n"
+            "AGENTGUARD_API_KEY replaces the username and password)."
         ),
     )
     parser.add_argument(
@@ -148,8 +149,15 @@ def main(argv: list[str] | None = None) -> int:
         if resolve_export(args.export) == EXPORT_HOOKS:
             from agentguard_codex.hookevents import HookEventSink, IngestConfig
 
+            ingest = IngestConfig.from_env()
+            if ingest.ignores_api_key():
+                print(
+                    "agentguard-codex: AGENTGUARD_API_KEY is ignored: it needs "
+                    "AGENTGUARD_INGEST_API=rest; using the username and password",
+                    file=sys.stderr,
+                )
             sink = HookEventSink(
-                IngestConfig.from_env(),
+                ingest,
                 starts,
                 agent_id=agent_id,
                 deployment_id=deployment_id,

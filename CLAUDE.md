@@ -59,7 +59,7 @@ Two channels feed the app:
 
 ### Ingest modes
 
-Selected by `AGENTGUARD_INGEST_API` (OpenClaw: `ingestApi`); same Basic-auth username/password and same payload in both:
+Selected by `AGENTGUARD_INGEST_API` (OpenClaw: `ingestApi`); same Basic-auth username/password and same payload in both. In `rest` mode the Claude Code plugin and the Codex `hooks` export send `AGENTGUARD_API_KEY` as `X-Api-Key` instead, when it is set (Timeplus REST API 3.5.4 or later; timeplusd takes no key, so in `timeplusd` mode the key is ignored and reported on stderr; a key never changes the ingest mode):
 
 - `timeplusd` (default) — `POST {url}/timeplusd/v2/ingest/{db}/streams/{stream}` on port 3218.
 - `rest` — the Timeplus REST API, `POST {url}/{workspace}/api/v1beta2/streams/{stream}/ingest?db={db}` on port 8000, for deployments where 3218 is not exposed. `workspace` stays `default`.
@@ -80,7 +80,7 @@ All three plugins still carry the synchronous hold-and-wait path (`holds.ts`, `A
 - **Config is env vars / plugin config only.** Any config change must be reflected in all of: the plugin's `README.md`, `docs/plugin-install.md`, `skills/agentguard/SKILL.md`, and (Claude Code) `agents/claudecode/Makefile` / (OpenClaw) `openclaw.plugin.json`.
 - **Keep the three hook-event plugins aligned** (Claude Code, OpenClaw, Hermes): a new config key or event-shape change usually applies to all three. The Codex plugin is separate: by default it exports OTel spans through the Python SDK; its `hooks` export writes `HookEvent` rows with the same column set and ingest settings. The `HookEvent` column set must match the app's `agentguard_hook_events` DDL (in the apps repo) — a schema change needs a coordinated app change.
 - **Defaults**: database `ag`, stream `agentguard_hook_events`, holds off.
-- **Naming**: say "Timeplus" / "Timeplus Enterprise" (never "Proton") and "Timeplus REST API" for the port-8000 server (never its internal name). No Timeplus Cloud, no API keys — Basic auth only.
+- **Naming**: say "Timeplus" / "Timeplus Enterprise" (never "Proton") and "Timeplus REST API" for the port-8000 server (never its internal name). No Timeplus Cloud. Basic auth, or a Timeplus API key on the REST API (`AGENTGUARD_API_KEY`, Claude Code and Codex `hooks` export only).
 
 ## Releasing Plugins
 

@@ -6,7 +6,7 @@ import { hostname } from "os";
  *  - "rest":      the Timeplus REST API served by the web console / API
  *                 server (port 8000, or its HTTPS ingress) — for deployments
  *                 where timeplusd is not directly reachable. Same Basic-auth
- *                 username/password as timeplusd.
+ *                 username/password as timeplusd, or an API key (`apiKey`).
  */
 export type IngestApi = "timeplusd" | "rest";
 
@@ -24,6 +24,11 @@ export type AgentGuardConfig = {
   stream: string;
   username: string;
   password: string;
+  /**
+   * A Timeplus REST API key (`tpk_...`), sent in place of the username and
+   * password. Used in "rest" mode only: timeplusd does not accept a key.
+   */
+  apiKey: string;
   agentId: string;
   deploymentId: string;
   deploymentName: string;
@@ -44,6 +49,7 @@ const DEFAULTS: AgentGuardConfig = {
   stream: "agentguard_hook_events",
   username: "proton",
   password: "",
+  apiKey: "",
   agentId: "",
   deploymentId: "default",
   deploymentName: "Default",
@@ -76,6 +82,7 @@ export function resolveConfig(): AgentGuardConfig {
     stream: process.env.AGENTGUARD_STREAM || DEFAULTS.stream,
     username: process.env.AGENTGUARD_USERNAME || DEFAULTS.username,
     password: process.env.AGENTGUARD_PASSWORD ?? DEFAULTS.password,
+    apiKey: process.env.AGENTGUARD_API_KEY?.trim() || DEFAULTS.apiKey,
     agentId: process.env.AGENTGUARD_AGENT_ID || hostname(),
     deploymentId: process.env.AGENTGUARD_DEPLOYMENT_ID || DEFAULTS.deploymentId,
     deploymentName: process.env.AGENTGUARD_DEPLOYMENT_NAME || DEFAULTS.deploymentName,
