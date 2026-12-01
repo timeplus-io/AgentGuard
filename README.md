@@ -63,6 +63,7 @@ Plugins are configured with environment variables (Claude Code, Hermes) or plugi
 | `AGENTGUARD_TIMEPLUS_URL` | `http://localhost:3218` | Timeplus base URL — timeplusd HTTP port in `timeplusd` mode, the REST API base (port 8000) in `rest` mode |
 | `AGENTGUARD_INGEST_API` | `timeplusd` | `timeplusd` (direct ingest on 3218) or `rest` (Timeplus REST API, for deployments where only port 8000 is exposed) |
 | `AGENTGUARD_USERNAME` / `AGENTGUARD_PASSWORD` | `proton` / _(empty)_ | Timeplus credentials (Basic auth in both modes) |
+| `AGENTGUARD_API_KEY` | _(empty)_ | Claude Code and Codex (`hooks` export): Timeplus API key used in place of the username and password; `rest` mode only |
 | `AGENTGUARD_DATABASE` | `ag` | Database owning the AgentGuard streams (the app's `db_name`) |
 | `AGENTGUARD_STREAM` | `agentguard_hook_events` | Target stream |
 | `AGENTGUARD_AGENT_ID` | hostname | Identifies this agent instance |

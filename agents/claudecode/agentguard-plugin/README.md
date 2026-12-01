@@ -185,12 +185,13 @@ Set these environment variables in your shell profile (e.g. `~/.zshrc` or `~/.ba
 | `AGENTGUARD_DEPLOYMENT_ID`            | `"default"`                 | Deployment group identifier                                                 |
 | `AGENTGUARD_DEPLOYMENT_NAME`          | `"Default"`                 | Human-readable deployment name                                              |
 | `AGENTGUARD_TIMEPLUS_URL`             | `http://localhost:3218`     | Timeplus base URL for event ingest. timeplusd HTTP port (3218) in `timeplusd` mode; the web console / REST API base (port 8000, or its HTTPS URL behind an ingress) in `rest` mode |
-| `AGENTGUARD_INGEST_API`               | `timeplusd`                 | `timeplusd` = POST straight to timeplusd (`/timeplusd/v2/ingest/…`); `rest` = the Timeplus REST API (`/{workspace}/api/v1beta2/streams/{stream}/ingest`) for deployments where port 3218 is not exposed. Same username/password (Basic auth) in both modes |
+| `AGENTGUARD_INGEST_API`               | `timeplusd`                 | `timeplusd` = POST straight to timeplusd (`/timeplusd/v2/ingest/…`); `rest` = the Timeplus REST API (`/{workspace}/api/v1beta2/streams/{stream}/ingest`) for deployments where port 3218 is not exposed. Same username/password (Basic auth) in both modes; `rest` also takes an API key (`AGENTGUARD_API_KEY`) |
 | `AGENTGUARD_WORKSPACE`                | `"default"`                 | REST API workspace id in the URL path. Rarely needed — `default` is correct for self-hosted deployments |
 | `AGENTGUARD_DATABASE`                 | `"ag"`                      | Timeplus database owning the AgentGuard streams. Matches the AgentGuard Timeplus app's `db_name: ag`. |
 | `AGENTGUARD_STREAM`                   | `agentguard_hook_events`    | Target stream name                                                          |
 | `AGENTGUARD_USERNAME`                 | `proton`                    | Timeplus username                                                           |
 | `AGENTGUARD_PASSWORD`                 | `""`                        | Timeplus password                                                           |
+| `AGENTGUARD_API_KEY`                  | `""`                        | Timeplus API key (`tpk_...`), sent as `X-Api-Key` in place of the username and password. Used only with `AGENTGUARD_INGEST_API=rest` (Timeplus REST API 3.5.4 or later); ignored in `timeplusd` mode |
 | `AGENTGUARD_URL`                      | `http://localhost:8080`     | Legacy: standalone AgentGuard server base URL (for `/api/holds`). Unused while holds are off |
 | `AGENTGUARD_HOLDS_FAIL_POLICY`        | `deny`                      | What to return when `/api/holds` is unreachable: `deny` blocks, `allow` lets call through |
 | `AGENTGUARD_HOLDS_ENABLED`            | `false`                     | When `true`, `PreToolUse` calls `/api/holds` synchronously and may block. **Opt-in only** — the AgentGuard app's data pipeline is observability-first. |
@@ -221,6 +222,19 @@ export AGENTGUARD_USERNAME=proton
 export AGENTGUARD_PASSWORD=<timeplus password>
 # AGENTGUARD_WORKSPACE defaults to "default"; the payload is identical in both modes
 ```
+
+With the REST API (3.5.4 or later) the plugin can use an API key, so no password is kept on the agent host:
+
+```bash
+export AGENTGUARD_INGEST_API=rest
+export AGENTGUARD_TIMEPLUS_URL=http://timeplus-host:8000
+export AGENTGUARD_API_KEY=tpk_...
+```
+
+- Create the key as the Timeplus user the events should be written as, with the `ingest` scope. It can be limited to the one stream the plugin writes, `ag.agentguard_hook_events`.
+- With a key set, `AGENTGUARD_USERNAME` and `AGENTGUARD_PASSWORD` are not sent.
+- timeplusd (port 3218) does not accept a key. In `timeplusd` mode the key is ignored, the username and password are used, and the plugin says so on stderr. Setting a key does not change the ingest mode.
+- A key stops working when it is revoked or expires, or when its owner changes their password. Ingest then fails with 401 (`[agentguard] ingest failed: 401` on stderr) and the agent is not affected; create a new key.
 
 ## Installation
 

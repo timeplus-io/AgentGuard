@@ -39,6 +39,7 @@ Every hook-event agent (Claude Code, OpenClaw, Hermes) needs these values. Codex
 | `INGEST_API` | timeplusd | `timeplusd` (direct to port 3218) or `rest` (Timeplus REST API on port 8000, the web console / API server). See [Choosing the ingest API](#choosing-the-ingest-api). |
 | `TIMEPLUS_USER` | | Timeplus username — used for Basic auth in both modes |
 | `TIMEPLUS_PASSWORD` | | Timeplus password — used for Basic auth in both modes |
+| `TIMEPLUS_API_KEY` | | Optional. A Timeplus API key (`tpk_...`) used in place of the user and password. Only with `INGEST_API=rest`, and only for Claude Code and Codex on the hook-event export. See [API key](#api-key). |
 | `AGENTGUARD_DATABASE` | ag | Timeplus database owning the AgentGuard streams. Matches the AgentGuard Timeplus app's `db_name: ag`. |
 
 The plugins also carry legacy hold settings (`AGENTGUARD_URL`, `HOLDS_ENABLED`, `HOLD_FAIL_POLICY`) for the retired standalone AgentGuard server. The Timeplus app has no hold capability: do not ask the user for these, always write `HOLDS_ENABLED=false`, and omit the other two.
@@ -51,6 +52,15 @@ Ask where Timeplus runs before filling in the URL:
 - **Only the Timeplus web console is exposed** (Kubernetes / on-prem behind an ingress or gateway; port 8000 or its HTTPS URL is reachable but 3218 is not) → `INGEST_API=rest`, `TIMEPLUS_URL=http://host:8000` (or the console's HTTPS URL).
 
 Both modes use the **same** `TIMEPLUS_USER` / `TIMEPLUS_PASSWORD` (Basic auth) — the REST API validates them against timeplusd, so no separate credential is needed. Both send the same event payload; only the URL and the path differ. The REST API workspace id (`AGENTGUARD_WORKSPACE`) defaults to `default`, which is correct for self-hosted deployments — do not ask for it.
+
+### API key
+
+With `INGEST_API=rest` and Timeplus REST API 3.5.4 or later, Claude Code (plugin 0.10.0 or later) and Codex on the hook-event export (plugin 0.5.0 or later) can use an API key, so no password is stored on the agent host. Offer it when `INGEST_API=rest`; do not offer it with `INGEST_API=timeplusd`, where a key is ignored.
+
+- The user creates the key themselves, as the Timeplus user the events should be written as, with the `ingest` scope (it can be limited to the stream `ag.agentguard_hook_events`). The key is shown once.
+- When the user gives a key, write `AGENTGUARD_API_KEY` and leave out `AGENTGUARD_USERNAME` and `AGENTGUARD_PASSWORD`.
+- OpenClaw and Hermes do not take a key: they need the user and password.
+- Tell the user that the key stops working if they change their password, and has to be created again.
 
 
 ## Claude Code
@@ -68,6 +78,8 @@ This provides the `agentguard-hook` command that Claude Code invokes on each hoo
 Add / update below content in `~/.claude/settings.json`. The parameters surrounded by '<>' are replaced by [shared configuration values](#shared-configuration-values)
 
 Note that user may already configured "env" and "hooks" keys. Do not replace the existing value but merge and update with the new keys / values.
+
+With an [API key](#api-key) (`INGEST_API=rest` only), write `"AGENTGUARD_API_KEY": <TIMEPLUS_API_KEY>` in `env` in place of the `AGENTGUARD_USERNAME` and `AGENTGUARD_PASSWORD` entries below.
 
 Optional: from plugin 0.9.0 each model request is reported with the text the model answered, cut to 4000 characters. If the user must not store model text, add `"AGENTGUARD_LLM_CONTENT": "false"` to `env`; `"AGENTGUARD_LLM_CONTENT_CHARS"` changes the limit.
 
@@ -323,6 +335,8 @@ export AGENTGUARD_USERNAME=<TIMEPLUS_USER>
 export AGENTGUARD_PASSWORD=<TIMEPLUS_PASSWORD>
 export AGENTGUARD_DATABASE=<AGENTGUARD_DATABASE>
 ```
+
+With an [API key](#api-key) (`INGEST_API=rest` only), replace the `AGENTGUARD_USERNAME` and `AGENTGUARD_PASSWORD` lines with `export AGENTGUARD_API_KEY=<TIMEPLUS_API_KEY>`.
 
 Tell the user that the app does not yet turn Codex hook-event rows into CIM events and metrics ([timeplus-io/apps#71](https://github.com/timeplus-io/apps/issues/71)), so on this export the rows are in `agentguard_hook_events` only.
 

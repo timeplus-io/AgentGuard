@@ -15,6 +15,7 @@ const BASE_CONFIG: AgentGuardConfig = {
   stream: "agentguard_hook_events",
   username: "proton",
   password: "",
+  apiKey: "",
   agentId: "test-agent",
   deploymentId: "test-deploy",
   deploymentName: "Test",
