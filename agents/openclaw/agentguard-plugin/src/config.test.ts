@@ -28,7 +28,6 @@ describe("resolveConfig", () => {
     expect(cfg.stream).toBe("agentguard_hook_events");
     expect(cfg.flushMs).toBe(2000);
     expect(cfg.batchSize).toBe(50);
-    expect(cfg.holdsEnabled).toBe(false);
   });
 
   it("applies pluginConfig values over defaults", () => {
@@ -106,32 +105,14 @@ describe("resolveConfig", () => {
     expect(cfg.deploymentName).toBe("Production");
   });
 
-  it("agentguardUrl defaults to http://localhost:8080", () => {
-    delete process.env.AGENTGUARD_URL;
-    expect(resolveConfig().agentguardUrl).toBe("http://localhost:8080");
-  });
-
-  it("holdFailPolicy defaults to deny and reads env override to allow", () => {
-    delete process.env.AGENTGUARD_HOLDS_FAIL_POLICY;
-    expect(resolveConfig().holdFailPolicy).toBe("deny");
-    process.env.AGENTGUARD_HOLDS_FAIL_POLICY = "allow";
-    expect(resolveConfig().holdFailPolicy).toBe("allow");
-  });
-
-  it("holdsEnabled defaults to false", () => {
-    delete process.env.AGENTGUARD_HOLDS_ENABLED;
-    expect(resolveConfig().holdsEnabled).toBe(false);
-  });
-
-  it("holdsEnabled reads AGENTGUARD_HOLDS_ENABLED=false to disable", () => {
-    process.env.AGENTGUARD_HOLDS_ENABLED = "false";
-    expect(resolveConfig().holdsEnabled).toBe(false);
-  });
-
-  it("holdsEnabled reads pluginConfig.holdsEnabled boolean", () => {
-    delete process.env.AGENTGUARD_HOLDS_ENABLED;
-    expect(resolveConfig({ holdsEnabled: false }).holdsEnabled).toBe(false);
-    expect(resolveConfig({ holdsEnabled: true }).holdsEnabled).toBe(true);
+  it("ignores the settings of the removed tool-call holds (#341)", () => {
+    process.env.AGENTGUARD_HOLDS_ENABLED = "true";
+    process.env.AGENTGUARD_HOLDS_FAIL_POLICY = "deny";
+    process.env.AGENTGUARD_URL = "http://my-host:9090";
+    const cfg = resolveConfig({ holdsEnabled: true, holdFailPolicy: "deny", agentguardUrl: "http://x:1" });
+    const keys = Object.keys(cfg).join(" ").toLowerCase();
+    expect(keys).not.toContain("hold");
+    expect(keys).not.toContain("agentguardurl");
   });
 });
 

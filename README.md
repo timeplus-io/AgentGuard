@@ -123,6 +123,6 @@ cd agents/openclaw/agentguard-plugin  && npm publish   # prepublishOnly rebuilds
 cd agents/hermes/agentguard-plugin    && make publish   # hatch build + twine upload
 ```
 
-## A note on tool-call holds
+## Monitoring only
 
-The Claude Code, OpenClaw and Hermes plugins still contain the synchronous hold-and-wait path (`AGENTGUARD_HOLDS_ENABLED`, `AGENTGUARD_URL`), which called the standalone server's `/api/holds` endpoint. The Timeplus app has no hold capability, so leave `AGENTGUARD_HOLDS_ENABLED=false` (the default); the plugins then run in observe-only mode.
+The plugins record what an agent does. They never block, change or delay a tool call, and have no setting to do so.

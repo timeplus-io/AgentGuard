@@ -9,7 +9,6 @@ The AgentGuard Python SDK (`agentguard`) is a library providing OpenTelemetry-ba
 - **Singleton tracer** with OTLP HTTP exporter
 - **Auto-instrumentation** for OpenAI SDK and other LLM providers
 - **Span management** with session/run/task context tracking
-- **Security holds** for synchronous tool-call blocking (planned)
 
 ## Development Commands
 

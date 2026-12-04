@@ -61,11 +61,10 @@ export AGENTGUARD_API_KEY=tpk_...
        "AGENTGUARD_DATABASE": "ag",
        "AGENTGUARD_STREAM": "agentguard_hook_events",
        "AGENTGUARD_USERNAME": "<timeplus user>",
-       "AGENTGUARD_PASSWORD": "<timeplus password>",
-       "AGENTGUARD_HOLDS_ENABLED": "false"
+       "AGENTGUARD_PASSWORD": "<timeplus password>"
      },
      "hooks": {
-       "PreToolUse":   [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentguard-hook", "timeout": 600000 }] }],
+       "PreToolUse":   [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentguard-hook", "async": true }] }],
        "SessionStart": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentguard-hook", "async": true }] }],
        "PostToolUse":  [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentguard-hook", "async": true }] }]
      }
@@ -116,8 +115,7 @@ Working from a checkout of this repo instead? `cd agents/claudecode && make inst
              "deploymentId": "local",
              "deploymentName": "Local Dev",
              "flushMs": 2000,
-             "batchSize": 50,
-             "holdsEnabled": false
+             "batchSize": 50
            }
          }
        }
@@ -237,6 +235,6 @@ Rows should appear within a few seconds of agent activity. If nothing arrives, c
 | `AGENTGUARD_LLM_CONTENT` / `AGENTGUARD_LLM_CONTENT_CHARS` | — | `true` / `4000` | Claude Code: send the response text of each model request on its `llm_call` row, cut to this many characters. `false` sends the length only |
 | `AGENTGUARD_STATE_DIR` | — | `<tmp>/agentguard-claudecode` | Claude Code: where the plugin keeps what it already sent for each sub-agent |
 
-### Legacy hold settings
+### Monitoring only
 
-`AGENTGUARD_HOLDS_ENABLED` (`holdsEnabled`), `AGENTGUARD_URL` (`agentguardUrl`), and `AGENTGUARD_HOLDS_FAIL_POLICY` (`holdFailPolicy`) drive the synchronous tool-call hold path, which called the retired standalone AgentGuard server. The Timeplus app has no hold capability — keep holds disabled (the default) and leave the other two unset.
+The plugins record what an agent does and never block or delay a tool call. The settings of the earlier tool-call holds, `AGENTGUARD_HOLDS_ENABLED` (`holdsEnabled`), `AGENTGUARD_URL` (`agentguardUrl`) and `AGENTGUARD_HOLDS_FAIL_POLICY` (`holdFailPolicy`), are ignored from Claude Code plugin 0.11.0, OpenClaw plugin 0.5.0 and Hermes plugin 0.5.0, and can be removed. In Claude Code every hook, `PreToolUse` included, is registered `async`; an older `PreToolUse` entry with `"timeout": 600000` keeps working.

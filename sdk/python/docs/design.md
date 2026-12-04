@@ -12,7 +12,7 @@ The AgentGuard Python SDK (`agentguard`) is an **OpenTelemetry-native observabil
 
 4. ~~**REST API client** — full access to AgentGuard server (holds, threats, rules, cost)~~
 
-5. **Security holds** — synchronous tool-call blocking with human-in-the-loop approval (planned)
+5. ~~**Security holds** — synchronous tool-call blocking with human-in-the-loop approval~~ (dropped: AgentGuard is monitoring only)
 
 The SDK targets Python 3.10+.
 
@@ -33,7 +33,6 @@ src/agentguard/
 
   # Planned (phase 2+)
   ~~spans.py             — AgentGuardSpan, SpanContext, SpanManager~~
-  holds.py             — synchronous hold client
   rest.py              — AgentGuard REST API client
   ingest.py            — Timeplus HTTP ingest client
   cim.py               — CIM event builders
@@ -168,29 +167,15 @@ ag.enable_instrumentors(disabled=["openai"])  # skip specific
 
 ## Planned Components
 
-### Synchronous Hold Client (`holds.py`)
-
-Blocks a tool call pending human approval via the AgentGuard server.
-
-```python
-class HoldClient:
-    def request_hold(
-        self,
-        session_id: str,
-        agent_id: str,
-        tool_name: str,
-        tool_input: dict,
-        deployment_id: str = "",
-        run_id: str = "",
-        agent_type: str = "",
-        deployment_name: str = "",
-    ) -> HoldResponse:
-        """POST /api/holds. Blocks until decision or timeout (540s)."""
-```
+None.
 
 ## Not Planned Things
 
 Below components will NOT be included in SDK.
+
+### Hold Client
+
+AgentGuard is monitoring only; nothing in it blocks a tool call.
 
 ### Timeplus Client
 

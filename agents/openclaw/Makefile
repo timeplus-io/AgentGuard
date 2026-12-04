@@ -17,9 +17,6 @@ ENV_FILE_FLAG := $(if $(wildcard $(ENV_FILE)),--env-file $(ENV_FILE),)
 # AgentGuard plugin defaults — OpenClaw runs in Docker, so it needs to reach
 # AgentGuard on the host via host.docker.internal. Override via env var when
 # running outside Docker.
-AGENTGUARD_URL ?= http://host.docker.internal:8080
-AGENTGUARD_HOLDS_ENABLED ?= false
-AGENTGUARD_HOLDS_FAIL_POLICY ?= deny
 AGENTGUARD_DATABASE ?= ag
 
 .PHONY: workspace init run start configure add-agents url devices approve clean install-plugin build-plugin deploy-plugin test
@@ -103,9 +100,6 @@ data["plugins"]["entries"]["agentguard"] = {
         "password": "timeplus@t+",
         "deploymentId": "local",
         "deploymentName": "Local Dev",
-        "agentguardUrl": "$(AGENTGUARD_URL)",
-        "holdFailPolicy": "$(AGENTGUARD_HOLDS_FAIL_POLICY)",
-        "holdsEnabled": "$(AGENTGUARD_HOLDS_ENABLED)".lower() == "true",
     }
 }
 

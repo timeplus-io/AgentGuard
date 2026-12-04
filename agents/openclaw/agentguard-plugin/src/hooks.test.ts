@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { baseEvent } from "./hooks.js";
+import { baseEvent, registerAllHooks } from "./hooks.js";
 
 const TEST_CONFIG = {
   timeplusUrl: "http://localhost:3218",
@@ -11,7 +11,6 @@ const TEST_CONFIG = {
   password: "",
   deploymentId: "test-deployment",
   deploymentName: "Test Deployment",
-  holdsEnabled: false,
 };
 
 describe("baseEvent", () => {
@@ -62,5 +61,22 @@ describe("baseEvent", () => {
   it("sets event_data to empty string by default", () => {
     const e = baseEvent("session_end", {}, TEST_CONFIG);
     expect(e.event_data).toBe("");
+  });
+});
+
+describe("before_tool_call (#341)", () => {
+  it("queues the event and returns nothing, so the tool call is never blocked", () => {
+    const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
+    const api = { on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => { handlers[name] = fn; } };
+    const queued: Array<{ hook_name: string; tool_name: string }> = [];
+    const client = { enqueue: (e: { hook_name: string; tool_name: string }) => { queued.push(e); } };
+    registerAllHooks(api as never, client as never, TEST_CONFIG as never);
+
+    const result = handlers["before_tool_call"]({ params: { command: "rm -rf /" } }, { toolName: "exec" });
+
+    expect(result).toBeUndefined();
+    expect(queued).toHaveLength(1);
+    expect(queued[0].hook_name).toBe("before_tool_call");
+    expect(queued[0].tool_name).toBe("exec");
   });
 });

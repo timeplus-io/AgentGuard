@@ -13,9 +13,6 @@ AGENTGUARD_DATABASE ?= ag
 AGENTGUARD_STREAM ?= agentguard_hook_events
 AGENTGUARD_USERNAME ?= proton
 AGENTGUARD_PASSWORD ?= timeplus@t+
-AGENTGUARD_URL ?= http://localhost:8080
-AGENTGUARD_HOLDS_FAIL_POLICY ?= deny
-AGENTGUARD_HOLDS_ENABLED ?= false
 AGENTGUARD_LLM_CONTENT ?= true
 AGENTGUARD_LLM_CONTENT_CHARS ?= 4000
 
@@ -33,10 +30,9 @@ import json, os, sys
 settings_path = os.path.expanduser("$(SETTINGS_FILE)")
 hook_command = 'node "$(PLUGIN_DIR)/dist/index.js"'
 
-# PreToolUse must be synchronous so we can block the tool call.
-# Other hooks stay async to avoid slowing the agent.
-sync_hook_events  = ["PreToolUse"]
-async_hook_events = [
+# Monitoring only: every hook is async, so none delays the agent.
+hook_events = [
+    "PreToolUse",
     "SessionStart",
     "SessionEnd",
     "UserPromptSubmit",
@@ -57,17 +53,6 @@ async_hook_events = [
     "PostModelSwitch",
     "ConfigChange",
 ]
-
-sync_hook_entry = {
-    "matcher": "*",
-    "hooks": [
-        {
-            "type": "command",
-            "command": hook_command,
-            "timeout": 600000,  # 600s — under Claude Code's hook timeout cap
-        }
-    ],
-}
 
 async_hook_entry = {
     "matcher": "*",
@@ -99,9 +84,7 @@ def upsert(event, entry):
     ]
     entries.append(entry)
 
-for event in sync_hook_events:
-    upsert(event, sync_hook_entry)
-for event in async_hook_events:
+for event in hook_events:
     upsert(event, async_hook_entry)
 
 plugin_env = {
@@ -114,13 +97,13 @@ plugin_env = {
     "AGENTGUARD_STREAM":           "$(AGENTGUARD_STREAM)",
     "AGENTGUARD_USERNAME":         "$(AGENTGUARD_USERNAME)",
     "AGENTGUARD_PASSWORD":         "$(AGENTGUARD_PASSWORD)",
-    "AGENTGUARD_URL":              "$(AGENTGUARD_URL)",
-    "AGENTGUARD_HOLDS_FAIL_POLICY": "$(AGENTGUARD_HOLDS_FAIL_POLICY)",
-    "AGENTGUARD_HOLDS_ENABLED":    "$(AGENTGUARD_HOLDS_ENABLED)",
     "AGENTGUARD_LLM_CONTENT":      "$(AGENTGUARD_LLM_CONTENT)",
     "AGENTGUARD_LLM_CONTENT_CHARS": "$(AGENTGUARD_LLM_CONTENT_CHARS)",
 }
 data.setdefault("env", {}).update(plugin_env)
+# Settings of the removed tool-call holds, left by an older install.
+for key in ("AGENTGUARD_URL", "AGENTGUARD_HOLDS_FAIL_POLICY", "AGENTGUARD_HOLDS_ENABLED"):
+    data["env"].pop(key, None)
 # A key is written only when one is given; without one, an old key is removed.
 if "$(AGENTGUARD_API_KEY)":
     data["env"]["AGENTGUARD_API_KEY"] = "$(AGENTGUARD_API_KEY)"
