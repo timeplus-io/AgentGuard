@@ -56,14 +56,6 @@ def _install(hermes_dir: str) -> None:
     print("    AGENTGUARD_DEPLOYMENT_ID    (default: local)")
     print("    AGENTGUARD_DEPLOYMENT_NAME  (default: Local Dev)")
     print()
-    print("  Synchronous tool blocking (pre_tool_call → AgentGuard /api/holds):")
-    print("    AGENTGUARD_URL              (default: http://localhost:8080)")
-    print("    AGENTGUARD_HOLDS_FAIL_POLICY (default: deny — set 'allow' to skip on backend failure)")
-    print("    AGENTGUARD_HOLDS_ENABLED    (default: false — set 'true' to opt in to synchronous tool-call blocking)")
-    print()
-    print("  Server-side prerequisite for the synchronous path:")
-    print("    TIMEPLUS_USER and TIMEPLUS_PASSWORD must be set on the AgentGuard")
-    print("    server process (they are NOT plugin env vars).")
 
 
 if __name__ == "__main__":

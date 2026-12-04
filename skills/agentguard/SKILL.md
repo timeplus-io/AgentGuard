@@ -42,7 +42,7 @@ Every hook-event agent (Claude Code, OpenClaw, Hermes) needs these values. Codex
 | `TIMEPLUS_API_KEY` | | Optional. A Timeplus API key (`tpk_...`) used in place of the user and password. Only with `INGEST_API=rest`, and only for Claude Code and Codex on the hook-event export. See [API key](#api-key). |
 | `AGENTGUARD_DATABASE` | ag | Timeplus database owning the AgentGuard streams. Matches the AgentGuard Timeplus app's `db_name: ag`. |
 
-The plugins also carry legacy hold settings (`AGENTGUARD_URL`, `HOLDS_ENABLED`, `HOLD_FAIL_POLICY`) for the retired standalone AgentGuard server. The Timeplus app has no hold capability: do not ask the user for these, always write `HOLDS_ENABLED=false`, and omit the other two.
+The plugins are monitoring only: they never block or delay a tool call. Do not write `AGENTGUARD_HOLDS_ENABLED`, `AGENTGUARD_URL` or `AGENTGUARD_HOLDS_FAIL_POLICY` (`holdsEnabled`, `agentguardUrl`, `holdFailPolicy`); if an existing config has them, remove them.
 
 ### Choosing the ingest API
 
@@ -94,14 +94,13 @@ Optional: from plugin 0.9.0 each model request is reported with the text the mod
         "AGENTGUARD_DATABASE": <AGENTGUARD_DATABASE>,
         "AGENTGUARD_STREAM": "agentguard_hook_events",
         "AGENTGUARD_USERNAME": <TIMEPLUS_USER>,
-        "AGENTGUARD_PASSWORD": <TIMEPLUS_PASSWORD>,
-        "AGENTGUARD_HOLDS_ENABLED": "false"
+        "AGENTGUARD_PASSWORD": <TIMEPLUS_PASSWORD>
     },
     "hooks": {
         "PreToolUse": [
             {
                 "matcher": "*",
-                "hooks": [{"type": "command", "command": "agentguard-hook", "timeout": 600000}]
+                "hooks": [{"type": "command", "command": "agentguard-hook", "async": true}]
             }
         ],
         "SessionStart": [
@@ -254,8 +253,7 @@ Add / update below content in openclaw.json. The parameters surrounded by '<>' a
                     "password": <TIMEPLUS_PASSWORD>,
                     "database": <AGENTGUARD_DATABASE>,
                     "deploymentId": <DEPLOYMENT_ID>,
-                    "deploymentName": <DEPLOYMENT_NAME>,
-                    "holdsEnabled": false
+                    "deploymentName": <DEPLOYMENT_NAME>
                 }
             }
         }
@@ -291,7 +289,6 @@ Modify the shell configuration file to set the environment variables by the user
 - AGENTGUARD_DEPLOYMENT_ID
 - AGENTGUARD_DEPLOYMENT_NAME
 - AGENTGUARD_DATABASE
-- AGENTGUARD_HOLDS_ENABLED (always `false`)
 
 ## Codex
 

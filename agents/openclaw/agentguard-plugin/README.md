@@ -2,39 +2,19 @@
 
 Streams all OpenClaw lifecycle events into [Timeplus](https://www.timeplus.com/), where the [AgentGuard Timeplus app](https://github.com/timeplus-io/apps/tree/main/apps/agentguard) turns them into normalized events, metrics, and security detections. Works alongside the Claude Code plugin — both write to the same `agentguard_hook_events` stream, tagged with `agent_type = "openclaw"` or `"claudecode"` respectively.
 
-> **Holds are legacy.** The synchronous hold-and-wait path described below called the standalone AgentGuard server's `/api/holds` endpoint. That server has been retired in favour of the [AgentGuard Timeplus app](https://github.com/timeplus-io/apps/tree/main/apps/agentguard), which has no hold capability. Leave `holdsEnabled` / `AGENTGUARD_HOLDS_ENABLED` at its default (`false`): the plugin then runs in observe-only mode and only needs Timeplus.
+> **Monitoring only.** The plugin records what the agent does and never blocks, changes or delays a tool call. The earlier tool-call holds (up to 0.4.1) are removed in 0.5.0: `holdsEnabled`, `holdFailPolicy`, `agentguardUrl` and their env vars are ignored and can be removed from your config.
 
 ## How it works
 
 OpenClaw supports a [Plugin SDK](https://openclaw.dev/docs/plugin-sdk) that exposes lifecycle hooks for every meaningful agent action. This plugin registers an `activate` callback that subscribes to all hook events via `api.on(...)`.
 
-There are **two paths** depending on the hook type:
-
-### Async observation path (most hooks)
-
-For every event except `before_tool_call`, the plugin normalizes the event to the `HookEvent` schema and places it on an in-memory queue. A background timer (default 2 s) and a batch-size trigger (default 50 events) flush the queue to Timeplus over HTTP.
+For every event the plugin normalizes the event to the `HookEvent` schema and places it on an in-memory queue. A background timer (default 2 s) and a batch-size trigger (default 50 events) flush the queue to Timeplus over HTTP. No hook handler waits or returns a decision.
 
 Two hooks trigger an immediate flush after enqueue:
 - **`llm_output`** — end of every agent turn; flush ensures events appear in Timeplus without waiting for the next timer tick.
 - **`subagent_ended`** — end of every sub-agent turn; same reason.
 
 On `gateway_stop` the client drains any remaining events and cancels the timer cleanly.
-
-### Synchronous hold-and-wait path (`before_tool_call` only)
-
-When `holdsEnabled` is `true`, the `before_tool_call` hook follows a different path:
-
-1. Plugin POSTs the event to the AgentGuard server's `/api/holds` endpoint **synchronously** (does NOT enqueue — `/api/holds` ingests the event itself).
-2. AgentGuard's backend ingests the event, then waits up to 500 ms for any rule's materialized view to detect a match against this exact tool call. It also checks for any pre-existing open threats from earlier in the session.
-3. Backend resolves to one of three outcomes based on the matched rule's `block_policy`:
-   - `allow` (no rule fired, or rule policy is `log_only`) → returned immediately
-   - `block` (rule policy is `auto_block`) → returned immediately with reason
-   - `hold` (rule policy is `hold`) → opens a hold record, long-polls for human Approve/Deny in the AgentGuard UI (up to 5 minutes), returns the human's decision
-4. Plugin returns `{ block: true, blockReason: "..." }` from the hook on `block`, or `undefined` on `allow` — OpenClaw's tool dispatcher then either short-circuits the call with the reason or proceeds.
-
-The agent's hot path is paused for the duration of the hold — no LLM tokens are burned waiting for human review.
-
-If `holdsEnabled` is `false`, `before_tool_call` falls back to the async observation path and never blocks. Useful for toggling blocking on/off during testing without uninstalling the plugin.
 
 ## Events captured
 
@@ -130,7 +110,7 @@ make build-plugin
 
 ### Plugin config (OpenClaw → Timeplus / AgentGuard)
 
-These settings control how the plugin talks to Timeplus (event ingest); the `agentguardUrl` / `hold*` keys belong to the legacy hold path. They are read from two sources in priority order: **environment variables** override **`openclaw.json` plugin config**.
+These settings control how the plugin talks to Timeplus (event ingest). They are read from two sources in priority order: **environment variables** override **`openclaw.json` plugin config**.
 
 | `openclaw.json` key | Environment variable          | Default                    | Description                                                                 |
 |---------------------|-------------------------------|----------------------------|-----------------------------------------------------------------------------|
@@ -141,9 +121,6 @@ These settings control how the plugin talks to Timeplus (event ingest); the `age
 | `batchSize`         | `AGENTGUARD_BATCH_SIZE`       | `50`                       | Flush when queue reaches this size                                          |
 | `username`          | `AGENTGUARD_USERNAME`         | `proton`                   | Timeplus username (for async ingest)                                        |
 | `password`          | `AGENTGUARD_PASSWORD`         | `""`                       | Timeplus password (for async ingest)                                        |
-| `agentguardUrl`     | `AGENTGUARD_URL`              | `http://localhost:8080`    | Legacy: standalone AgentGuard server base URL (for `/api/holds`). Unused while holds are off |
-| `holdFailPolicy`    | `AGENTGUARD_HOLDS_FAIL_POLICY`| `deny`                     | What to return when `/api/holds` is unreachable: `deny` blocks, `allow` lets call through |
-| `holdsEnabled`      | `AGENTGUARD_HOLDS_ENABLED`    | `false`                     | When `false`, `before_tool_call` reverts to async observation-only mode     |
 | `deploymentId`      | *(config-only)*               | `default`                  | Deployment group identifier                                                 |
 | `deploymentName`    | *(config-only)*               | `Default`                  | Human-readable deployment name                                              |
 
@@ -205,10 +182,7 @@ Then add **two** sections to your `openclaw.json` — `plugins.load.paths` (so O
           "deploymentName": "My Team",
           "stream": "agentguard_hook_events",
           "flushMs": 2000,
-          "batchSize": 50,
-          "agentguardUrl": "http://localhost:8080",
-          "holdFailPolicy": "deny",
-          "holdsEnabled": false
+          "batchSize": 50
         }
       }
     }
@@ -219,8 +193,6 @@ Then add **two** sections to your `openclaw.json` — `plugins.load.paths` (so O
 > **`plugins.load.paths` is required.** OpenClaw does not auto-discover plugins from `node_modules`; you must list the absolute path to the plugin directory (the one containing its `package.json` and `openclaw.plugin.json`). Use `npm root` to find your project's `node_modules` prefix. Without this entry, `entries.agentguard` is ignored and no events flow.
 >
 > The Docker setup in `agents/openclaw/Makefile` writes `/home/node/.openclaw/agentguard-plugin` here, since the plugin source is bind-mounted into the container at that path.
-
-Set `holdsEnabled: false` to keep all the observability but disable synchronous tool blocking — useful for early validation before any rule has `block_policy: "hold"` or `auto_block` configured.
 
 ## Verification
 
@@ -256,7 +228,6 @@ Source files:
 |-------------------------|---------------------------------------------------------------------|
 | `src/config.ts`         | Resolve `AgentGuardConfig` from env vars and plugin config          |
 | `src/timeplus-client.ts`| `HookEvent` type, batching queue, HTTP POST ingest to Timeplus      |
-| `src/holds.ts`          | `requestHold` synchronous client to AgentGuard `/api/holds` (abort-timeout + fail-policy) |
-| `src/hooks.ts`          | Subscribe to OpenClaw hook events via `api.on()`. Most hooks enqueue async; `before_tool_call` calls `requestHold` and returns `{ block, blockReason }` on deny. |
+| `src/hooks.ts`          | Subscribe to OpenClaw hook events via `api.on()`; every hook enqueues the event and returns nothing |
 | `src/index.ts`          | Plugin entry point: wire `config → client → hooks` in `activate`    |
 | `openclaw.plugin.json`  | Plugin manifest with JSON schema for `openclaw.json` config keys    |

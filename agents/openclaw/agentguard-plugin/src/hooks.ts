@@ -1,7 +1,6 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
 import type { AgentGuardConfig } from "./config.js";
 import type { HookEvent, TimeplusClient } from "./timeplus-client.js";
-import { requestHold } from "./holds.js";
 
 // Minimal structural type covering the optional identity fields common across
 // most hook contexts. Contexts that don't share these fields are cast via toBase().
@@ -126,30 +125,15 @@ export function registerAllHooks(
 
   // ── Tool hooks ───────────────────────────────────────────────────────────
 
-  api.on("before_tool_call", async (event, ctx) => {
+  // Monitoring only: the event is queued and the handler returns nothing, so
+  // the plugin never blocks or delays a tool call.
+  api.on("before_tool_call", (event, ctx) => {
     const base = baseEvent("before_tool_call", ctx, config);
-    const evt: HookEvent = {
+    client.enqueue({
       ...base,
       tool_name: ctx.toolName,
       event_data: safeStringify(event),
-    };
-
-    // If holds are disabled, fall back to observation-only mode: async enqueue, no block.
-    if (!config.holdsEnabled) {
-      client.enqueue(evt);
-      return;
-    }
-
-    // Holds enabled: synchronous /api/holds path.
-    // /api/holds will ingest this event itself — do NOT also enqueue here.
-    const decision = await requestHold(evt, event?.params, config);
-    if (decision.decision === "block") {
-      return {
-        block: true,
-        blockReason: decision.reason || "Blocked by AgentGuard",
-      };
-    }
-    // No return = no block
+    });
   });
 
   api.on("after_tool_call", (event, ctx) => {

@@ -34,16 +34,15 @@
       },
       "agentguardUrl": {
         "type": "string",
-        "description": "Base URL of the AgentGuard server reachable from this OpenClaw process. Defaults to http://localhost:8080; the Docker make-configure setup writes http://host.docker.internal:8080."
+        "description": "Deprecated and ignored: tool-call holds were removed, the plugin is monitoring only. Accepted so that an existing config still validates."
       },
       "holdFailPolicy": {
         "type": "string",
-        "enum": ["deny", "allow"],
-        "description": "What to return when /api/holds is unreachable or errors. 'deny' (default) blocks the tool call; 'allow' lets it proceed."
+        "description": "Deprecated and ignored: tool-call holds were removed, the plugin is monitoring only. Accepted so that an existing config still validates."
       },
       "holdsEnabled": {
         "type": "boolean",
-        "description": "When true, before_tool_call synchronously calls /api/holds and may block. When false, hook reverts to async observation-only mode (events still ingested, no blocking)."
+        "description": "Deprecated and ignored: tool-call holds were removed, the plugin is monitoring only. Accepted so that an existing config still validates."
       }
     }
   }

@@ -32,9 +32,6 @@ export type AgentGuardConfig = {
   agentId: string;
   deploymentId: string;
   deploymentName: string;
-  agentguardUrl: string;
-  holdFailPolicy: "deny" | "allow";
-  holdsEnabled: boolean;
   /** Send the response text of each model request on its `llm_call` row. */
   llmContent: boolean;
   /** The response text of an `llm_call` row is cut to this many characters. */
@@ -53,9 +50,6 @@ const DEFAULTS: AgentGuardConfig = {
   agentId: "",
   deploymentId: "default",
   deploymentName: "Default",
-  agentguardUrl: "http://localhost:8080",
-  holdFailPolicy: "deny",
-  holdsEnabled: false,
   llmContent: true,
   llmContentChars: 4000,
 };
@@ -86,9 +80,6 @@ export function resolveConfig(): AgentGuardConfig {
     agentId: process.env.AGENTGUARD_AGENT_ID || hostname(),
     deploymentId: process.env.AGENTGUARD_DEPLOYMENT_ID || DEFAULTS.deploymentId,
     deploymentName: process.env.AGENTGUARD_DEPLOYMENT_NAME || DEFAULTS.deploymentName,
-    agentguardUrl: process.env.AGENTGUARD_URL ?? DEFAULTS.agentguardUrl,
-    holdFailPolicy: (process.env.AGENTGUARD_HOLDS_FAIL_POLICY === "allow") ? "allow" : "deny",
-    holdsEnabled: process.env.AGENTGUARD_HOLDS_ENABLED?.toLowerCase() === "true",
     llmContent: resolveSwitch(process.env.AGENTGUARD_LLM_CONTENT, DEFAULTS.llmContent),
     llmContentChars: resolveCount(process.env.AGENTGUARD_LLM_CONTENT_CHARS, DEFAULTS.llmContentChars),
   };

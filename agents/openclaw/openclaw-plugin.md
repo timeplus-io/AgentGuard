@@ -8,9 +8,7 @@ Real-time security event collection for OpenClaw AI agents via the OpenClaw plug
 
 The AgentGuard OpenClaw plugin is a TypeScript npm package (`@timeplus/agentguard-openclaw-plugin`) that intercepts all 29 OpenClaw lifecycle hook points and streams each event to a Timeplus stream (`agentguard_hook_events`) via the Proton Ingest REST API. This gives the AgentGuard backend a real-time feed of every security-relevant action taken by any AI agent running through the OpenClaw gateway.
 
-**Phase 1 (current):** observe-only — every hook captures and forwards data; no blocking or mutation.
-
-**Phase 2 (planned):** selected hooks enforce security policy by blocking, mutating, or requiring approval.
+The plugin is monitoring only: every hook captures and forwards data, and none blocks, changes or delays what the agent does. There is no plan to add enforcement.
 
 ---
 
@@ -102,8 +100,8 @@ CREATE STREAM agentguard_hook_events
   tool_name     string,                   -- tool hooks only, else empty
   provider      string,                   -- llm hooks only, else empty
   model         string,                   -- llm hooks only, else empty
-  hook_decision low_cardinality(string),  -- 'observe' in Phase 1
-  block_reason  string,                   -- empty in Phase 1
+  hook_decision low_cardinality(string),  -- always 'observe'
+  block_reason  string,                   -- always empty
   event_data    string                    -- full event as JSON
 )
 ```
@@ -157,7 +155,7 @@ Every hook handler calls `client.enqueue(event)` and returns immediately — no 
 
 ## Hook Coverage
 
-All 29 OpenClaw plugin hooks are registered. In Phase 1 all handlers observe-only — they capture the event and return `undefined` (pass-through).
+All 29 OpenClaw plugin hooks are registered. All handlers observe only: they capture the event and return `undefined` (pass-through).
 
 ### Tier 1 — Agent context hooks
 
@@ -182,7 +180,7 @@ All 29 OpenClaw plugin hooks are registered. In Phase 1 all handlers observe-onl
 | `after_tool_call` | `tool_name` (from ctx) |
 | `tool_result_persist` | `tool_name` (from ctx, optional) |
 
-`before_tool_call` returns `undefined` in Phase 1. In Phase 2 it will return a policy decision `{ block, blockReason, requireApproval }`.
+`before_tool_call` returns `undefined`: the plugin never returns a policy decision.
 
 ### Tier 3 — Message, session, gateway hooks
 
@@ -191,19 +189,6 @@ All 29 OpenClaw plugin hooks are registered. In Phase 1 all handlers observe-onl
 All capture `event_data` as a JSON blob. Subagent hooks additionally capture `childSessionKey` and `requesterSessionKey` from the hook context into `event_data` for security traceability of agent-to-agent relationships.
 
 `gateway_stop` is the only handler that calls `await client.close()` to drain buffered events before the process exits.
-
----
-
-## Phase 2 Enforcement Candidates
-
-| Hook | Threat mitigated |
-|---|---|
-| `before_tool_call` | Dangerous commands, data exfiltration via tool params |
-| `before_install` | Malicious plugin/skill installation |
-| `subagent_spawning` | Rogue agent-to-agent attack chains |
-| `before_prompt_build` | Prompt injection in system prompt |
-| `inbound_claim` | Forged inbound messages |
-| `message_sending` | Data exfiltration via outbound messages |
 
 ---
 

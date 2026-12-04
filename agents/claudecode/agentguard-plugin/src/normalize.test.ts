@@ -19,9 +19,6 @@ const BASE_CONFIG: AgentGuardConfig = {
   agentId: "test-agent",
   deploymentId: "test-deploy",
   deploymentName: "Test",
-  agentguardUrl: "http://localhost:8080",
-  holdFailPolicy: "deny",
-  holdsEnabled: false,
   llmContent: true,
   llmContentChars: 4000,
 };
